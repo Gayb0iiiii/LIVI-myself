@@ -22,6 +22,7 @@ mod fonts;
 mod fullscreen;
 mod icon_ui;
 mod icons;
+mod interaction_ui;
 mod keyboard_ui;
 mod keys_ui;
 #[cfg(not(in_process))]
@@ -59,7 +60,7 @@ slint::include_modules!();
 
 type Kiosk = Box<dyn Fn(bool)>;
 type Pick = Box<dyn Fn()>;
-type MediaSink = Box<dyn Fn(bool)>;
+type MediaSink = Box<dyn Fn(bool, bool)>;
 type NowSink = Box<dyn Fn(&NowPlaying)>;
 
 thread_local! {
@@ -173,7 +174,7 @@ fn apply_look(ui: &AppWindow, look: Look) {
     ui.set_stream_width(look.stream.0);
     ui.set_stream_height(look.stream.1);
     let tabs: Vec<TabData> = look.tabs.iter().copied().map(tab).collect();
-    if !tabs.iter().any(|t| t.page == ui.get_page()) {
+    if ui.get_page() != Page::Interaction && !tabs.iter().any(|t| t.page == ui.get_page()) {
         choose(ui, Page::Media);
     }
     ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(tabs))));
@@ -227,6 +228,8 @@ fn apply(ui: &AppWindow, update: Update) {
             }
         }),
         Update::Front(front) => match (front, ui.get_page()) {
+            (Front::Projection, Page::Interaction) => interaction_ui::return_to(Page::Projection),
+            (_, Page::Interaction) => {}
             (Front::Projection, Page::Projection) => {}
             (Front::Projection, _) => choose(ui, Page::Projection),
             (Front::Livi, Page::Projection) if ui.get_phone() == PhoneState::Connected => {}
@@ -244,6 +247,7 @@ fn apply(ui: &AppWindow, update: Update) {
         }
         #[cfg(target_os = "macos")]
         Update::Shape(w, h) => shape_ui::follow(ui, w, h),
+        Update::Silent(on) => media_ui::silent(ui, on),
         Update::Kiosk(on) => {
             fullscreen::follow_main(ui.window(), on);
             KIOSK.with_borrow(|k| {
@@ -261,7 +265,11 @@ fn apply(ui: &AppWindow, update: Update) {
                 }
             }
         }
+        Update::Open(path) if interaction_ui::open() && ui.get_page() == Page::Interaction => {
+            println!("[ui] {path} waits for the open question")
+        }
         Update::Open(path) => open_path(ui, &path),
+        Update::Ask(interaction, update) => interaction_ui::follow(ui, interaction, *update),
         Update::Key(name) => CLIENT.with_borrow(|c| {
             if let Some(c) = c {
                 keys_ui::from_core(ui, c, &name);
@@ -347,15 +355,18 @@ pub(crate) fn choose(ui: &AppWindow, page: Page) {
 
 fn reported(ui: &AppWindow, client: &Client, page: Page) {
     let (front, path) = match page {
-        Page::Projection => (Front::Projection, "/"),
-        Page::Telemetry if dashboard_ui::map_shown(ui) => (Front::Cluster, "/telemetry"),
-        Page::Telemetry => (Front::Livi, "/telemetry"),
-        Page::Media => (Front::Livi, media_ui::path(ui)),
-        Page::Camera => (Front::Camera, "/camera"),
-        Page::Settings => (Front::Livi, "/settings"),
+        Page::Projection => (Front::Projection, Some("/")),
+        Page::Telemetry if dashboard_ui::map_shown(ui) => (Front::Cluster, Some("/telemetry")),
+        Page::Telemetry => (Front::Livi, Some("/telemetry")),
+        Page::Media => (Front::Livi, Some(media_ui::path(ui))),
+        Page::Camera => (Front::Camera, Some("/camera")),
+        Page::Settings => (Front::Livi, Some("/settings")),
+        Page::Interaction => (Front::Livi, None),
     };
     client.show(Screen::Main, front);
-    client.path(path);
+    if let Some(path) = path {
+        client.path(path);
+    }
     client.spectrum(page == Page::Media && ui.get_show_spectrum());
     media_ui::follow(ui);
     if page != Page::Settings {
@@ -501,6 +512,7 @@ fn wire(ui: &AppWindow, client: &Client) {
         move |on| c.spectrum(on)
     });
     dashboard_ui::wire(&ui.global::<DashState>(), client);
+    interaction_ui::wire(ui, client);
 }
 
 pub fn key(code: &str, printed: Option<&str>, down: bool, repeat: bool) {
@@ -514,14 +526,14 @@ pub fn key(code: &str, printed: Option<&str>, down: bool, repeat: bool) {
     });
 }
 
-pub fn set_media_sink(sink: impl Fn(bool) + 'static) {
+pub fn set_media_sink(sink: impl Fn(bool, bool) + 'static) {
     MEDIA_SINK.with_borrow_mut(|s| *s = Some(Box::new(sink)));
 }
 
-pub(crate) fn media_state(playing: bool) {
+pub(crate) fn media_state(playing: bool, audible: bool) {
     MEDIA_SINK.with_borrow(|s| {
         if let Some(s) = s {
-            s(playing);
+            s(playing, audible);
         }
     });
 }

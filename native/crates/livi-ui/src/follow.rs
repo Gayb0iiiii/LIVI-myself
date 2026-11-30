@@ -24,6 +24,7 @@ pub enum Update {
     Phone(PhoneState),
     Look(Look),
     Kiosk(bool),
+    Silent(bool),
     #[cfg(target_os = "macos")]
     Shape(u32, u32),
     Settings,
@@ -40,6 +41,10 @@ pub enum Update {
     Mirrored(bool),
     Held(bool),
     ScreenMm(Option<(u32, u32)>),
+    Ask(
+        Option<livi_core_proto::state::Interaction>,
+        Box<livi_core_proto::state::Update>,
+    ),
 }
 
 #[derive(Default)]
@@ -49,6 +54,7 @@ pub struct Follow {
     phone: Option<PhoneState>,
     look: Option<Look>,
     kiosk: Option<bool>,
+    silent: Option<bool>,
     #[cfg(target_os = "macos")]
     shape: Option<(u32, u32)>,
     dash: DashReader,
@@ -64,6 +70,10 @@ pub struct Follow {
     mirrored: Option<bool>,
     held: Option<bool>,
     screen_mm: Option<Option<(u32, u32)>>,
+    ask: Option<(
+        Option<livi_core_proto::state::Interaction>,
+        livi_core_proto::state::Update,
+    )>,
 }
 
 impl Follow {
@@ -113,6 +123,13 @@ impl Follow {
                 out.push(Update::Held(held));
             }
         }
+        if hit("interaction") || hit("update") {
+            let ask = (state.interaction.clone(), state.update.clone());
+            if self.ask.as_ref() != Some(&ask) {
+                out.push(Update::Ask(ask.0.clone(), Box::new(ask.1.clone())));
+                self.ask = Some(ask);
+            }
+        }
         if hit("front") {
             let front = state.front.main;
             if self.front != Some(front) {
@@ -135,6 +152,11 @@ impl Follow {
             if self.kiosk != Some(kiosk) {
                 self.kiosk = Some(kiosk);
                 out.push(Update::Kiosk(kiosk));
+            }
+            let silent = state.config.disable_audio_output;
+            if self.silent != Some(silent) {
+                self.silent = Some(silent);
+                out.push(Update::Silent(silent));
             }
             #[cfg(target_os = "macos")]
             {

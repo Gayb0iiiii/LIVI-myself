@@ -27,6 +27,7 @@ mod helper;
 mod http;
 mod hub;
 mod mfi;
+mod pairing;
 mod projection;
 mod radio;
 pub mod resources;
@@ -140,6 +141,7 @@ pub async fn run(
         cluster: Default::default(),
         dab: Default::default(),
         fm: Default::default(),
+        interaction: None,
         cameras: Vec::new(),
         mfi: Default::default(),
         config,
