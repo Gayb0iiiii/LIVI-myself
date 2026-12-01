@@ -655,6 +655,11 @@ fn gps() -> Node {
                     number_choice("38400", 38400.0),
                     number_choice("57600", 57600.0),
                     number_choice("115200", 115200.0),
+                    number_choice("230400", 230400.0),
+                    #[cfg(target_os = "linux")]
+                    number_choice("460800", 460800.0),
+                    #[cfg(target_os = "linux")]
+                    number_choice("921600", 921600.0),
                 ],
             )
             .icon("gpsBaudRate")
@@ -782,6 +787,35 @@ pub fn schema() -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gps_shows_serial_receiver_rates_supported_by_the_host() {
+        use crate::settings::node::Kind;
+
+        let Kind::Route { children, .. } = gps().kind else {
+            panic!("expected the GPS settings page");
+        };
+        let baud = children
+            .iter()
+            .find(|node| node.path == "gpsBaudRate")
+            .unwrap();
+        let Kind::Select { options, .. } = &baud.kind else {
+            panic!("expected a baud rate selector");
+        };
+        let has_rate = |rate| {
+            options
+                .iter()
+                .any(|choice| choice.value == OptionValue::Number(rate))
+        };
+        assert!(has_rate(230400.0), "missing 230400 baud");
+        for rate in [460800.0, 921600.0] {
+            assert_eq!(
+                has_rate(rate),
+                cfg!(target_os = "linux"),
+                "baud rate {rate}"
+            );
+        }
+    }
 
     #[test]
     fn the_language_list_matches_the_locales() {
