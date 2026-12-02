@@ -780,6 +780,16 @@ mod tests {
     }
 
     #[test]
+    fn ui_zoom_accepts_three_hundred_percent() {
+        let s = Settings::new(schema());
+        let stack = s.find(&["general", "uiZoomPercent"]).expect("zoom setting");
+        let Some(Change::Config(patch)) = s.number(&stack, 300.0, &state()) else {
+            panic!("300 percent should be accepted as a zoom setting");
+        };
+        assert_eq!(patch["uiZoomPercent"], json!(300));
+    }
+
+    #[test]
     fn a_hex_colour_is_taken_with_or_without_the_hash() {
         let s = Settings::new(schema());
         let Some(stack) = s.find(&["appearance", "ui-colors", "highlightColorLight"]) else {
