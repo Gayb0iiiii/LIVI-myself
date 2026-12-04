@@ -10,17 +10,17 @@ use std::time::{Duration, Instant};
 use livi_core_client::Client;
 use livi_core_proto::message::{Action, MfiFile, Radio as CoreRadio, ToCore};
 use livi_ui_model::i18n::Strings;
+use livi_ui_model::keys::binding_value;
 use livi_ui_model::settings::calibration::{Pattern, set as calibrate, value_at};
 use livi_ui_model::settings::color::{Hsl, from_hsl, hex, rgb, to_hsl};
 use livi_ui_model::settings::custom::files::Wanted;
 use livi_ui_model::settings::custom::icon::icons as icon_patch;
 use livi_ui_model::settings::custom::{Watch, set_binding};
 use livi_ui_model::settings::node::{CustomPage, Radio};
-use livi_ui_model::settings::restart::{pending, sessions_open};
 use livi_ui_model::settings::schema;
 use livi_ui_model::settings::view::{
-    Change, Dialog, Facts, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
-    number_text, typed_number,
+    Change, Facts, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings, number_text,
+    typed_number,
 };
 use serde_json::Value;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
@@ -34,11 +34,9 @@ use crate::{
 
 mod calibrate_touch;
 mod capture;
-mod dialog;
 mod render;
 
 pub use capture::*;
-pub use dialog::*;
 use render::*;
 
 const SLIDE_EVERY: Duration = Duration::from_millis(100);
@@ -47,12 +45,9 @@ struct Controller {
     model: Settings,
     stack: Vec<usize>,
     strings: Strings,
-    baseline: Option<Value>,
     hsl: Option<Hsl>,
     last_slide: Option<Instant>,
     rows: Vec<Row>,
-    dialog: Option<Dialog>,
-    dismissed: Option<String>,
     watching: Vec<Watch>,
     capturing: Option<&'static str>,
     browser: Option<Browser>,
@@ -86,6 +81,15 @@ fn refill<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, next: Vec<T>) -> Opt
 
 pub fn depth() -> usize {
     with(|c| c.stack.len() + c.browser.as_ref().map_or(0, Browser::depth)).unwrap_or(0)
+}
+
+pub fn with_strings<R>(f: impl FnOnce(&Strings) -> R) -> R {
+    let mut f = Some(f);
+    match (with(|c| f.take().map(|f| f(&c.strings))).flatten(), f) {
+        (Some(shown), _) => shown,
+        (None, Some(f)) => f(&Strings::new("en")),
+        (None, None) => unreachable!(),
+    }
 }
 
 pub fn tr(key: &str, text: &str) -> String {
@@ -199,12 +203,9 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
             model: Settings::new(schema()).with_facts(facts()),
             stack: Vec::new(),
             strings: Strings::readable(lang, &crate::fonts::shown()),
-            baseline: None,
             hsl: None,
             last_slide: None,
             rows: Vec::new(),
-            dialog: None,
-            dismissed: None,
             watching: Vec::new(),
             capturing: None,
             browser: None,
@@ -333,33 +334,10 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
             }
         }
     });
-    s.on_dialog_press({
-        let (weak, client) = (weak.clone(), client.clone());
-        move |i| {
-            act(&weak, &client, |c, _| {
-                let Some(row) = c.dialog.as_ref().and_then(|d| d.rows.get(i as usize)) else {
-                    return (Vec::new(), false);
-                };
-                if !row.enabled {
-                    return (Vec::new(), false);
-                }
-                if row.local == Some(Local::CloseDialog) {
-                    c.dismissed = c.dialog.as_ref().map(|d| d.key.clone());
-                    return (Vec::new(), false);
-                }
-                (
-                    row.action.clone().map(Change::Act).into_iter().collect(),
-                    false,
-                )
-            })
-        }
-    });
     s.on_apply({
         let (weak, client) = (weak.clone(), client.clone());
         move || {
             client.act(Action::ApplySettings);
-            let state = client.mirror().json.clone();
-            with(|c| c.baseline = Some(state["config"].clone()));
             if let Some(ui) = weak.upgrade() {
                 render(&ui, &client);
             }

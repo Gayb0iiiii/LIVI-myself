@@ -11,11 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, watch};
 
-use futures_util::StreamExt;
-use nusb::hotplug::HotplugEvent;
 use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient, TransferError};
 use nusb::{Device, DeviceId, DeviceInfo, ErrorKind};
 
+use livi_session_io::hotplug::{self, Event};
 use livi_session_io::sock::bind_session_socket;
 use livi_session_io::usb::{UsbStream, open_pipe};
 
@@ -23,9 +22,9 @@ use crate::session::{self, Peer};
 
 const GOOGLE_VID: u16 = 0x18d1;
 const ACCESSORY_PIDS: [u16; 6] = [0x2d00, 0x2d01, 0x2d02, 0x2d03, 0x2d04, 0x2d05];
-const PHONE_VENDORS: [u16; 17] = [
+const PHONE_VENDORS: [u16; 18] = [
     0x0489, 0x04dd, 0x04e8, 0x0b05, 0x0bb4, 0x0e8d, 0x0fce, 0x1004, 0x109b, 0x12d1, 0x17ef, 0x18d1,
-    0x19d2, 0x22b8, 0x22d9, 0x2717, 0x2a70,
+    0x19d2, 0x22b8, 0x22d9, 0x2717, 0x2a70, 0x2d95,
 ];
 const NON_PHONE_INTERFACE_CLASSES: [u8; 10] =
     [0x01, 0x02, 0x03, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0e, 0xe0];
@@ -44,7 +43,6 @@ const AOAP_STRINGS: [(u16, &str); 6] = [
 ];
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
-const WATCH_RETRY: Duration = Duration::from_secs(5);
 const RESET_WINDOW: Duration = Duration::from_secs(3);
 const RESET_RETRIES: usize = 10;
 const RESET_RETRY: Duration = Duration::from_millis(100);
@@ -105,31 +103,13 @@ pub async fn run(
         subscribed.await;
         let _ = ready_tx.send(true);
     });
-    let mut watch = loop {
-        match nusb::watch_devices() {
-            Ok(w) => break w,
-            Err(e) => {
-                eprintln!("[aa-usb] hotplug watch: {e}, retrying");
-                tokio::time::sleep(WATCH_RETRY).await;
-            }
-        }
-    };
-    match nusb::list_devices().await {
-        Ok(list) => {
-            for info in list {
-                seen(&phones, &sessions, &ready, info, true);
-            }
-        }
-        Err(e) => eprintln!("[aa-usb] list devices: {e}"),
-    }
-    println!("[aa-usb] watching for phones");
-    while let Some(ev) = watch.next().await {
-        match ev {
-            HotplugEvent::Connected(info) => seen(&phones, &sessions, &ready, info, false),
-            HotplugEvent::Disconnected(id) => gone(&phones, id),
-        }
-    }
-    eprintln!("[aa-usb] hotplug watch ended");
+    hotplug::watch("aa-usb", |ev| match ev {
+        Event::Present(info) => seen(&phones, &sessions, &ready, info, true),
+        Event::Listed => println!("[aa-usb] watching for phones"),
+        Event::Arrived(info) => seen(&phones, &sessions, &ready, info, false),
+        Event::Left(id) => gone(&phones, id),
+    })
+    .await;
 }
 
 fn label(serial: &str) -> String {

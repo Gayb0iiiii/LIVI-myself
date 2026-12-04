@@ -10,6 +10,7 @@ import { RowButton } from "actions.slint";
 import { SelectBody, NumberBody, TextBody, ColorBody, SliderBody, PendingBody, PickData, CalibrationBody, KnobData } from "fields.slint";
 import { Focus, FocusZone } from "../focus.slint";
 import { SliderGrab } from "controls.slint";
+import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 
 export { RowData, RowKind, PickData, KnobData }
 
@@ -23,7 +24,6 @@ export global SettingsState {
     in property <string> apply-text: "Apply";
     in property <[RowData]> rows;
     in property <[PickData]> picks;
-    in property <bool> read-only;
     in property <float> number-value;
     in property <float> number-min;
     in property <float> number-max;
@@ -54,12 +54,9 @@ export global SettingsState {
     in property <[KnobData]> cal-knobs;
     in property <image> reset-icon;
     in property <[int]> focus-rows;
-    in property <bool> dialog-open;
     in property <bool> capture-open;
     in property <string> capture-title;
     in property <string> capture-hint;
-    in property <string> dialog-title;
-    in property <[RowData]> dialog-rows;
     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
 
     callback back();
@@ -83,7 +80,6 @@ export global SettingsState {
     callback cal-reset(int);
     callback press(int);
     callback tool(int, int);
-    callback dialog-press(int);
     callback capture(int);
     callback capture-cancel();
 }
@@ -93,8 +89,22 @@ export component SettingsView inherits Rectangle {
 
     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
     property <length> lead: Metrics.header-h + Metrics.header-mb;
+    property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
+    property <bool> keyboard-shown: Keyboard.available && root.typing;
+    property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
+
+    changed keyboard-shown => {
+        if (root.keyboard-shown) {
+            Keyboard.open(root.keyboard-mode);
+        } else {
+            Keyboard.close();
+        }
+    }
 
     changed focus-index => {
+        if (focus-index < 0) {
+            return;
+        }
         if (focus-index < SettingsState.focus-base) {
             flick.content-y = 0;
             return;
@@ -175,6 +185,7 @@ export component SettingsView inherits Rectangle {
                                 width: parent.width;
                                 height: parent.height;
                                 data: r;
+                                on-paper: true;
                                 focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
                                 capture => { SettingsState.capture(i); }
                                 focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
@@ -193,7 +204,6 @@ export component SettingsView inherits Rectangle {
                     if SettingsState.kind == ScreenKind.select: SelectBody {
                         base: SettingsState.focus-base;
                         picks: SettingsState.picks;
-                        read-only: SettingsState.read-only;
                         pick(i) => { SettingsState.pick(i); }
                     }
                     if SettingsState.kind == ScreenKind.number: NumberBody {
@@ -210,6 +220,7 @@ export component SettingsView inherits Rectangle {
                         commit(s) => { SettingsState.number-commit(s); }
                     }
                     if SettingsState.kind == ScreenKind.text: TextBody {
+                        base: SettingsState.focus-base;
                         focused: Focus.main(SettingsState.focus-base);
                         editing: Focus.editing && Focus.main(SettingsState.focus-base);
                         value: SettingsState.text-value;
@@ -260,82 +271,7 @@ export component SettingsView inherits Rectangle {
                 }
             }
         }
-    }
-
-    if SettingsState.dialog-open: Rectangle {
-        background: #00000080;
-        TouchArea {}
-        card := Rectangle {
-            width: min(parent.width - 32px, 444px);
-            height: content.preferred-height;
-            border-radius: 4px;
-            background: Theme.dark ? #383838 : #ffffff;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000080;
-            content := VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 4px;
-                Text {
-                    text: SettingsState.dialog-title;
-                    color: Theme.text;
-                    font-size: 20px;
-                    font-weight: 500;
-                    height: 40px;
-                    vertical-alignment: center;
-                }
-                for r in SettingsState.dialog-rows: Rectangle {
-                    height: r.kind == RowKind.progress ? 4px : r.kind == RowKind.button ? 0 : 24px;
-                    if r.kind == RowKind.progress: Rectangle {
-                        background: Theme.primary.with-alpha(0.3);
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * r.level;
-                            background: Theme.primary;
-                        }
-                    }
-                    if r.kind == RowKind.info: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: r.label;
-                            color: r.alert ? #f44336 : Theme.text;
-                            font-size: 15px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                        if r.value != "": Text {
-                            text: r.value;
-                            color: Theme.text-secondary;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            horizontal-stretch: 0;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
-                    padding-top: 8px;
-                    height: 52px;
-                    for r[i] in SettingsState.dialog-rows: Rectangle {
-                        visible: r.kind == RowKind.button;
-                        width: r.kind == RowKind.button ? b.width : 0;
-                        b := RowButton {
-                            y: (parent.height - self.height) / 2;
-                            text: r.button;
-                            outlined: r.outlined;
-                            enabled: r.enabled;
-                            focused: Focus.zone == FocusZone.main && r.focus-at >= 0 && Focus.main-index == r.focus-at;
-                            clicked => { SettingsState.dialog-press(i); }
-                        }
-                    }
-                }
-            }
-        }
+        if root.keyboard-shown: KeyboardPanel {}
     }
 
     if SettingsState.capture-open: Rectangle {

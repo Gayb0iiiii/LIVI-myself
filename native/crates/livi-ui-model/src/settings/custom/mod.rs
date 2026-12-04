@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::i18n::Strings;
 use crate::icons::settings_icon;
 use crate::settings::node::CustomPage;
-use crate::settings::view::{Dialog, Facts, Row, RowKind};
+use crate::settings::view::{Facts, Row, RowKind};
 
 pub use bindings::{binding_row, key_label, set_binding};
 pub use devices::devices;
@@ -40,6 +40,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
         CustomPage::FmReceiver => radio::fm_receiver(&radio::dab(state), &radio::fm(state), t),
         CustomPage::FmStations => radio::fm_stations(&radio::fm(state), t),
         CustomPage::About => system::about(t, facts),
+        CustomPage::AudioInfo => system::audio(state, t),
         CustomPage::SoftwareUpdate => system::update(state, t, facts),
         CustomPage::SystemStatistics => system::statistics(state, t),
         CustomPage::Restart | CustomPage::PowerOff => Vec::new(),
@@ -53,13 +54,6 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
         CustomPage::Touch(screen) => touch::rows(screen, state, t),
         _ => return None,
     })
-}
-
-pub fn dialog(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Option<Dialog> {
-    match page {
-        CustomPage::SoftwareUpdate => system::update_dialog(state, t, facts),
-        _ => None,
-    }
 }
 
 pub fn watch(page: CustomPage) -> Option<Watch> {

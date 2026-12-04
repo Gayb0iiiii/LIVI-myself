@@ -29,7 +29,6 @@ component OptionRow inherits RowFrame {
 export component SelectBody inherits VerticalLayout {
     in property <int> base;
     in property <[PickData]> picks;
-    in property <bool> read-only;
     callback pick(int);
     for p[i] in root.picks: OptionRow {
         label: p.label;
@@ -37,7 +36,6 @@ export component SelectBody inherits VerticalLayout {
         focused: Focus.main(root.base + i);
         first: i == 0;
         last: i == root.picks.length - 1;
-        enabled: !root.read-only;
         clicked => { root.pick(i); }
     }
 }
@@ -128,6 +126,7 @@ export component NumberBody inherits VerticalLayout {
             input.text = root.raw;
             input.select-all();
             input.focus();
+            input.set-selection-offsets(2147483647, 2147483647);
         } else {
             input.clear-focus();
         }
@@ -186,6 +185,7 @@ export component NumberBody inherits VerticalLayout {
 }
 
 export component TextBody inherits VerticalLayout {
+    in property <int> base;
     in property <bool> focused;
     in property <bool> editing;
     in property <string> value;
@@ -209,10 +209,18 @@ export component TextBody inherits VerticalLayout {
             single-line: true;
             accepted => { root.commit(self.text); }
         }
+        if !root.editing: TouchArea {
+            clicked => {
+                Focus.zone = FocusZone.main;
+                Focus.main-index = root.base;
+                Focus.editing = true;
+            }
+        }
     }
     changed editing => {
         if (root.editing) {
             input.focus();
+            input.set-selection-offsets(2147483647, 2147483647);
         } else {
             input.clear-focus();
         }
@@ -233,11 +241,14 @@ component GradientSlider inherits VerticalLayout {
     property <length> knob: clamp(Metrics.row-h * 0.5, 22px, 28px);
 
     spacing: 4px;
-    Text {
-        text: root.label;
-        color: Theme.text-secondary;
-        font-size: 13px;
-        x: 24px;
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: 13px;
+        }
     }
     Rectangle {
         height: 32px;
@@ -323,6 +334,7 @@ export component ColorBody inherits VerticalLayout {
     changed hex-editing => {
         if (root.hex-editing) {
             hex-input.focus();
+            hex-input.set-selection-offsets(2147483647, 2147483647);
         } else {
             hex-input.clear-focus();
         }
@@ -359,6 +371,13 @@ export component ColorBody inherits VerticalLayout {
                 accepted => {
                     root.hex-touched = false;
                     root.hex-commit(self.text);
+                }
+            }
+            if !root.hex-editing: TouchArea {
+                clicked => {
+                    Focus.zone = FocusZone.main;
+                    Focus.main-index = root.base;
+                    Focus.editing = true;
                 }
             }
         }
