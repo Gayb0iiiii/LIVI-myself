@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{DASH, info, mono};
 use crate::i18n::Strings;
 use crate::settings::value::patch;
-use crate::settings::view::{Change, Dialog, Facts, Local, Row, RowKind};
+use crate::settings::view::{Change, Facts, Row, RowKind};
 
 pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
     let or_dash = |s: &str| {
@@ -183,6 +183,72 @@ pub fn statistics(state: &Value, t: &Strings) -> Vec<Row> {
     rows
 }
 
+pub fn audio(state: &Value, t: &Strings) -> Vec<Row> {
+    let stream = &state["audio"];
+    let number = |key: &str, unit: &str| match stream[key].as_u64() {
+        Some(n) => format!("{n}{unit}"),
+        None => DASH.to_string(),
+    };
+    let rate = match stream["rate"].as_f64() {
+        Some(hz) => format!("{} kHz", hz / 1000.0),
+        None => DASH.to_string(),
+    };
+    let codec = stream["codec"].as_str();
+    let kind = match stream["buffered"].as_bool() {
+        Some(true) => t.t("settings.audioBuffered", "Buffered"),
+        Some(false) => t.t("settings.audioRealtime", "Realtime"),
+        None => DASH.to_string(),
+    };
+    let bits = if stream["bits"].as_u64() == Some(0) {
+        t.t("settings.audioBitDepthVariable", "Variable")
+    } else {
+        number("bits", " bit")
+    };
+    let (buffer_key, buffer_text) = if stream["buffered"].as_bool() == Some(false) {
+        ("settings.audioLatency", "Output Latency")
+    } else {
+        ("settings.audioBuffer", "Buffer")
+    };
+    let target = stream["targetMs"].as_u64().filter(|ms| *ms > 0);
+    let ahead = match (stream["bufferMs"].as_u64(), target) {
+        (Some(ms), Some(target)) => {
+            let off = (ms as f64 / target as f64 - 1.0) * 100.0;
+            format!("{ms} ms ({off:+.0} %)")
+        }
+        (Some(ms), None) => format!("{ms} ms"),
+        (None, _) => DASH.to_string(),
+    };
+    let target = target.map_or(DASH.to_string(), |ms| format!("{ms} ms"));
+    let row = |key: &str, text: &str, icon: &'static str, value: String| Row {
+        mono: true,
+        ..info(t.t(key, text), Some(icon), value)
+    };
+    vec![
+        row(
+            "settings.audioCodec",
+            "Codec",
+            "audioCodec",
+            codec.unwrap_or(DASH).to_string(),
+        ),
+        row(
+            "settings.audioSampleRate",
+            "Sample Rate",
+            "audioSampleRate",
+            rate,
+        ),
+        row("settings.audioBitDepth", "Bit Depth", "audioBitDepth", bits),
+        row(
+            "settings.audioChannels",
+            "Channels",
+            "audioChannels",
+            number("channels", ""),
+        ),
+        row("settings.audioStream", "Stream", "audioStream", kind),
+        row(buffer_key, buffer_text, "audioBuffer", ahead),
+        row("settings.audioTarget", "Target", "audioTarget", target),
+    ]
+}
+
 fn semver(v: &str) -> Option<[u64; 3]> {
     let mut it = v.trim().split('.').map(|p| p.parse::<u64>().ok());
     let out = [it.next()??, it.next()??, it.next()??];
@@ -211,14 +277,6 @@ fn build_tag(run: &str, sha: &str) -> String {
         String::new()
     } else {
         format!(" ({})", parts.join(" · "))
-    }
-}
-
-fn human(n: f64) -> String {
-    if n >= 1024.0 * 1024.0 {
-        format!("{:.1} MB", n / (1024.0 * 1024.0))
-    } else {
-        format!("{} KB", (n / 1024.0).round())
     }
 }
 
@@ -348,102 +406,6 @@ pub fn update(state: &Value, t: &Strings, f: &Facts) -> Vec<Row> {
     out
 }
 
-pub fn update_dialog(state: &Value, t: &Strings, f: &Facts) -> Option<Dialog> {
-    let p = plan(state, t, f);
-    let phase = p.update.phase;
-    if phase == UpdatePhase::Idle {
-        return None;
-    }
-    let pct = (phase == UpdatePhase::Download && p.update.total > 0.0)
-        .then(|| (p.update.received / p.update.total * 100.0).round());
-    let (key, text) = match phase {
-        UpdatePhase::Download => ("downloading", "Downloading"),
-        UpdatePhase::Ready => ("readyToInstall", "Ready to install"),
-        UpdatePhase::Installing => ("installing", "Installing"),
-        UpdatePhase::Relaunching => ("relaunching", "Relaunching"),
-        UpdatePhase::Error => ("error", "Error"),
-        UpdatePhase::Idle => ("starting", "Starting…"),
-    };
-    let mut rows = vec![
-        info(
-            t.t(&format!("softwareUpdate.{key}"), text),
-            None,
-            String::new(),
-        ),
-        Row {
-            kind: RowKind::Progress,
-            level: pct.map_or(0.0, |v| v as f32 / 100.0),
-            enabled: true,
-            ..Row::default()
-        },
-    ];
-    if let Some(v) = pct {
-        rows.push(mono(
-            format!("{v}%"),
-            format!("{} / {}", human(p.update.received), human(p.update.total)),
-        ));
-    }
-    if !p.error.is_empty() {
-        rows.push(Row {
-            alert: true,
-            ..info(p.error.clone(), None, String::new())
-        });
-    }
-    if matches!(phase, UpdatePhase::Installing | UpdatePhase::Relaunching) {
-        rows.push(info(
-            t.t(
-                "softwareUpdate.restartsAutomaticallyWhenDone",
-                "Restarts automatically when done.",
-            ),
-            None,
-            String::new(),
-        ));
-    }
-    let can_abort = match phase {
-        UpdatePhase::Download => pct.is_none_or(|v| v < 100.0),
-        UpdatePhase::Ready => true,
-        _ => false,
-    };
-    rows.push(Row {
-        kind: RowKind::Button,
-        button: t.t("softwareUpdate.abort", "Abort"),
-        outlined: true,
-        enabled: can_abort,
-        action: Some(Action::AbortUpdate),
-        ..Row::default()
-    });
-    if phase == UpdatePhase::Ready {
-        rows.push(Row {
-            kind: RowKind::Button,
-            button: t.t("softwareUpdate.installNow", "Install now"),
-            enabled: true,
-            action: Some(Action::InstallUpdate),
-            ..Row::default()
-        });
-    }
-    if phase == UpdatePhase::Error {
-        rows.push(Row {
-            kind: RowKind::Button,
-            button: t.t("softwareUpdate.close", "Close"),
-            outlined: true,
-            enabled: true,
-            local: Some(Local::CloseDialog),
-            ..Row::default()
-        });
-    }
-    let downgrade = p.order == Some(std::cmp::Ordering::Greater);
-    Some(Dialog {
-        title: if downgrade {
-            "Software Downgrade"
-        } else {
-            "Software Update"
-        }
-        .to_string(),
-        rows,
-        key: format!("{phase:?}:{}", p.error),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -461,6 +423,20 @@ mod tests {
 
     fn state(update: Value, nightly: bool) -> Value {
         json!({ "config": { "updateNightly": nightly }, "update": update })
+    }
+
+    #[test]
+    fn the_buffer_shows_how_far_it_is_off_its_target() {
+        let value = |audio: Value, label: &str| {
+            let rows = super::audio(&json!({ "audio": audio }), &Strings::new("en"));
+            rows.into_iter().find(|r| r.label == label).unwrap().value
+        };
+        let held = json!({ "buffered": true, "bufferMs": 250, "targetMs": 200 });
+        assert_eq!(value(held.clone(), "Buffer"), "250 ms (+25 %)");
+        assert_eq!(value(held, "Target"), "200 ms");
+        let free = json!({ "buffered": true, "bufferMs": 250 });
+        assert_eq!(value(free.clone(), "Buffer"), "250 ms");
+        assert_eq!(value(free, "Target"), DASH);
     }
 
     #[test]
@@ -483,7 +459,6 @@ mod tests {
         assert_eq!(rows[0].value, "9.5.0 (#41 · 0f404b2)");
         assert_eq!(rows[4].button, "Update");
         assert!(rows[4].enabled);
-        assert!(update_dialog(&s, &Strings::new("en"), &facts()).is_none());
     }
 
     #[test]
@@ -496,21 +471,6 @@ mod tests {
         let rows = update(&s, &Strings::new("en"), &facts());
         assert_eq!(rows[4].button, "Up to date");
         assert!(!rows[4].enabled);
-    }
-
-    #[test]
-    fn a_download_shows_progress_in_the_dialog() {
-        let s = state(
-            json!({ "latest": { "version": "9.6.0", "commit": "abc", "run": "50", "url": "u" },
-                "checking": false, "checked": true, "phase": "download",
-                "received": 1048576.0, "total": 4194304.0 }),
-            false,
-        );
-        let d = update_dialog(&s, &Strings::new("en"), &facts()).unwrap();
-        assert_eq!(d.rows[0].label, "Downloading");
-        assert!((d.rows[1].level - 0.25).abs() < 1e-6);
-        assert_eq!(d.rows[2].value, "1.0 MB / 4.0 MB");
-        assert_eq!(d.rows[3].action, Some(Action::AbortUpdate));
     }
 
     #[test]
