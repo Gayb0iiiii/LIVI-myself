@@ -4,18 +4,24 @@
 
 export global Theme {
     in property <bool> dark: true;
+    in property <bool> reduced-motion;
+    in property <bool> reduced-transparency;
+    out property <bool> wide: Ui.width >= 800px && Ui.height >= 460px;
+    out property <color> glass: reduced-transparency ? paper : (dark ? #ffffff16 : #ffffff9e);
+    out property <color> edge: dark ? #ffffff2a : #14203320;
+    out property <color> selection: reduced-transparency ? background.mix(text, 0.82) : (dark ? #e5f1ff2e : #ffffffeb);
     in property <color> primary-override: transparent;
     in property <color> highlight-override: transparent;
     in property <color> background-override: transparent;
     in property <color> text-override: transparent;
 
-    out property <color> background: background-override.alpha > 0 ? background-override : (dark ? #000000 : #f5f5f5);
-    out property <color> paper: background.mix(dark ? #ffffff : #000000, 0.93);
-    out property <color> text: text-override.alpha > 0 ? text-override : (dark ? #ffffff : #000000);
+    out property <color> background: background-override.alpha > 0 ? background-override : (dark ? #11151c : #ecf0f5);
+    out property <color> paper: background.mix(#ffffff, dark ? 0.93 : 0.28);
+    out property <color> text: text-override.alpha > 0 ? text-override : (dark ? #f6f7fb : #151c27);
     out property <color> text-secondary: text.with-alpha(dark ? 0.73 : 0.8);
     out property <color> text-disabled: text.with-alpha(dark ? 0.5 : 0.38);
-    out property <color> primary: primary-override.alpha > 0 ? primary-override : (dark ? #00adad : #008585);
-    out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #009494 : #007575);
+    out property <color> primary: primary-override.alpha > 0 ? primary-override : (dark ? #94caff : #0058b8);
+    out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #529eea : #1267c9);
     out property <color> divider: dark ? #ffffff33 : #0000001f;
     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
     out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);

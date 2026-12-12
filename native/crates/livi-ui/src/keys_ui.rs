@@ -28,6 +28,7 @@ const LEVEL_STEP: f32 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Target {
+    Devices,
     Back,
     Apply,
     Row(usize, RowKind),
@@ -107,6 +108,7 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
 
 fn targets(ui: &AppWindow) -> Vec<Target> {
     match ui.get_page() {
+        Page::Projection if ui.get_phone() != PhoneState::Streaming => vec![Target::Devices],
         Page::Settings => settings_targets(&ui.global::<SettingsState>()),
         Page::Media => {
             let mut out = Vec::new();
@@ -215,6 +217,11 @@ fn activate(ui: &AppWindow, target: Target) {
     let d = ui.global::<DabState>();
     let from = ui.global::<Focus>().get_main_index();
     match target {
+        Target::Devices => {
+            TRAIL.with_borrow_mut(Vec::clear);
+            ui.invoke_open_devices();
+            ui.global::<Focus>().set_main_index(0);
+        }
         Target::Back => {
             s.invoke_back();
             settle_after_settings_move(ui, false, from);
@@ -341,7 +348,7 @@ fn open_tab(ui: &AppWindow, enter: bool) {
     ui.set_page(tab.page);
     ui.invoke_page_chosen(tab.page);
     TRAIL.with_borrow_mut(Vec::clear);
-    if enter && tab.page != Page::Projection {
+    if enter || (tab.page == Page::Projection && ui.get_phone() != PhoneState::Streaming) {
         enter_main(ui);
     }
 }
@@ -431,7 +438,7 @@ fn context(ui: &AppWindow, repeat: bool) -> Context {
         zone: z,
         focused,
         editing: f.get_editing(),
-        projection: page == Page::Projection,
+        projection: page == Page::Projection && ui.get_phone() == PhoneState::Streaming,
         streaming: ui.get_phone() == PhoneState::Streaming,
         telemetry: page == Page::Telemetry,
         settings_depth: if page == Page::Settings {

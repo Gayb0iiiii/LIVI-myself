@@ -115,6 +115,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("eta", "ScheduleOutlined"),
     ("speedLimit", "SpeedOutlined"),
     ("darkMode", "DarkModeOutlined"),
+    ("reduceTransparency", "VisibilityOutlined"),
+    ("reduceMotion", "ShutterSpeedOutlined"),
     ("overlayMessages", "LayersOutlined"),
     ("phoneAppearance", "BrightnessAutoOutlined"),
     ("displayBrightness", "Brightness6Outlined"),

@@ -153,15 +153,26 @@ fn rgb(c: Option<[u8; 3]>) -> Color {
 }
 
 fn tab(t: Tab) -> TabData {
-    let (page, name) = match t {
-        Tab::Projection => (Page::Projection, "CropPortraitOutlined"),
-        Tab::Telemetry => (Page::Telemetry, "SpeedOutlined"),
-        Tab::Media => (Page::Media, "PlayCircleOutlined"),
-        Tab::Camera => (Page::Camera, "CameraOutlined"),
-        Tab::Settings => (Page::Settings, "SettingsOutlined"),
+    let (page, name, key, text) = match t {
+        Tab::Projection => (Page::Projection, "PhoneLink", "media.phoneSource", "Phone"),
+        Tab::Telemetry => (
+            Page::Telemetry,
+            "SpeedOutlined",
+            "settings.dashboard",
+            "Dashboard",
+        ),
+        Tab::Media => (Page::Media, "AudioWave", "settings.audio", "Audio"),
+        Tab::Camera => (Page::Camera, "CameraOutlined", "settings.camera", "Camera"),
+        Tab::Settings => (
+            Page::Settings,
+            "SettingsOutlined",
+            "settings.settingsTitle",
+            "Settings",
+        ),
     };
     TabData {
         page,
+        label: settings_ui::tr(key, text).into(),
         icon: icons::icon(name).unwrap_or_default(),
     }
 }
@@ -169,6 +180,8 @@ fn tab(t: Tab) -> TabData {
 fn apply_look(ui: &AppWindow, look: Look) {
     let theme = ui.global::<Theme>();
     theme.set_dark(look.dark);
+    theme.set_reduced_motion(look.reduce_motion);
+    theme.set_reduced_transparency(look.reduce_transparency);
     theme.set_primary_override(rgb(look.primary));
     theme.set_highlight_override(rgb(look.highlight));
     theme.set_background_override(rgb(look.background));
@@ -176,14 +189,13 @@ fn apply_look(ui: &AppWindow, look: Look) {
     ui.set_right_hand(look.right_hand);
     ui.set_stream_width(look.stream.0);
     ui.set_stream_height(look.stream.1);
+    apply_language(ui, &look.language);
     let tabs: Vec<TabData> = look.tabs.iter().copied().map(tab).collect();
     if ui.get_page() != Page::Interaction && !tabs.iter().any(|t| t.page == ui.get_page()) {
         choose(ui, Page::Media);
     }
     ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(tabs))));
-    ui.set_projection_icon(tab(Tab::Projection).icon);
     secondary::theme(ui);
-    apply_language(ui, &look.language);
     if ZOOM.get() != look.zoom {
         ZOOM.set(look.zoom);
         ui.global::<Ui>().set_zoom(look.zoom);
@@ -196,6 +208,8 @@ fn apply_language(ui: &AppWindow, lang: &str) {
     secondary::set_texts();
     media_ui::set_texts(ui, settings_ui::tr);
     dashboard_ui::set_texts(&ui.global::<DashState>(), settings_ui::tr);
+    ui.set_day_label(settings_ui::tr("settings.phoneAppearanceDay", "Day").into());
+    ui.set_night_label(settings_ui::tr("settings.phoneAppearanceNight", "Night").into());
     ui.set_no_camera(settings_ui::tr("camera.noCamera", "No camera found").into());
 }
 
@@ -239,6 +253,8 @@ fn apply(ui: &AppWindow, update: Update) {
             (_, Page::Projection) => choose(ui, Page::Media),
             _ => {}
         },
+        Update::Projection(info) => info.apply(ui),
+        Update::SourceName(name) => ui.set_app(name.into()),
         Update::Phone(phone) => {
             ui.set_phone(phone);
             settle_projection_focus(ui);
@@ -505,6 +521,14 @@ fn wire(ui: &AppWindow, client: &Client) {
             }
         }
     });
+    ui.on_toggle_theme({
+        let c = client.clone();
+        move |dark| {
+            c.act(livi_core_proto::message::Action::SetConfig {
+                patch: serde_json::json!({ "darkMode": dark }),
+            })
+        }
+    });
     ui.on_touch({
         let c = client.clone();
         move |phase, x, y| send_touch(&c, phase, x, y)
@@ -651,7 +675,9 @@ pub fn run(
     if let Some(state) = fixture {
         let mut mirror = client.mirror();
         *mirror = Mirror::new(State::filled(state));
-        let updates = Follow::default().changed(None, &mirror.state);
+        let mut follow = Follow::default();
+        let mut updates = follow.changed(None, &mirror.state);
+        follow.decode(&mut updates);
         drop(mirror);
         updates.into_iter().for_each(|u| apply(&ui, u));
     }

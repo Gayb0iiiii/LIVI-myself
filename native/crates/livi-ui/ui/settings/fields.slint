@@ -5,7 +5,7 @@
 import { Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { RowFrame } from "row.slint";
-import { Slider, SliderGrab } from "controls.slint";
+import { Slider, SliderTouch } from "controls.slint";
 import { ToolButton } from "actions.slint";
 import { Focus, FocusZone } from "../focus.slint";
 
@@ -18,11 +18,16 @@ component OptionRow inherits RowFrame {
     in property <bool> selected;
     clickable: true;
     Rectangle {
-        y: (parent.height - self.height) / 2;
-        width: clamp(Metrics.row-h * 0.25, 8px, 12px);
-        height: self.width;
-        border-radius: self.width / 2;
-        background: root.selected ? Theme.primary : transparent;
+        width: Metrics.row-icon;
+        if root.selected: Path {
+            width: Metrics.row-icon;
+            height: self.width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 4 12 L 10 18 L 20 6";
+            stroke: Theme.primary;
+            stroke-width: 2.5px;
+        }
     }
 }
 
@@ -135,7 +140,7 @@ export component NumberBody inherits VerticalLayout {
     alignment: start;
     Rectangle {
         height: 88px;
-        border-radius: 8px;
+        border-radius: 14px;
         border-width: root.editing ? 3px : root.focused ? 2px : 1px;
         border-color: root.focused ? Theme.primary : Theme.divider;
         clip: true;
@@ -196,7 +201,7 @@ export component TextBody inherits VerticalLayout {
     alignment: start;
     Rectangle {
         height: 56px;
-        border-radius: 8px;
+        border-radius: 14px;
         border-width: input.has-focus || root.focused ? 2px : 1px;
         border-color: input.has-focus || root.focused ? Theme.primary : Theme.divider;
         input := TextInput {
@@ -235,7 +240,7 @@ component GradientSlider inherits VerticalLayout {
     callback moved(float);
     callback released(float);
 
-    property <bool> dragging;
+    property <bool> dragging: gesture.dragging;
     property <float> drag;
     property <float> shown: dragging ? drag : level;
     property <length> knob: clamp(Metrics.row-h * 0.5, 22px, 28px);
@@ -247,11 +252,11 @@ component GradientSlider inherits VerticalLayout {
         Text {
             text: root.label;
             color: Theme.text-secondary;
-            font-size: 13px;
+            font-size: Metrics.row-font;
         }
     }
     Rectangle {
-        height: 32px;
+        height: Metrics.tool-size;
         Rectangle {
             x: 24px;
             width: parent.width - 48px;
@@ -268,7 +273,7 @@ component GradientSlider inherits VerticalLayout {
             border-radius: self.width / 2;
             background: Focus.editing ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.3);
             opacity: root.focused ? 1 : 0;
-            animate opacity, background { duration: 140ms; }
+            animate opacity, background { duration: Theme.reduced-motion ? 0ms : 140ms; }
         }
         Rectangle {
             x: 24px + (parent.width - 48px) * root.shown - self.width / 2;
@@ -280,30 +285,14 @@ component GradientSlider inherits VerticalLayout {
             border-width: root.focused ? 3px : 2px;
             border-color: root.focused ? Theme.primary : #00000059;
         }
-        TouchArea {
+        gesture := SliderTouch {
             x: 24px;
             width: parent.width - 48px;
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    root.dragging = true;
-                    SliderGrab.held = true;
-                    root.drag = clamp(self.mouse-x / self.width, 0, 1);
-                    root.moved(root.drag);
-                } else if (e.kind == PointerEventKind.up && root.dragging) {
-                    root.dragging = false;
-                    SliderGrab.held = false;
-                    root.released(clamp(self.mouse-x / self.width, 0, 1));
-                } else if (e.kind == PointerEventKind.cancel) {
-                    root.dragging = false;
-                    SliderGrab.held = false;
-                }
+            preview(v) => {
+                root.drag = v;
+                root.moved(v);
             }
-            moved => {
-                if (root.dragging) {
-                    root.drag = clamp(self.mouse-x / self.width, 0, 1);
-                    root.moved(root.drag);
-                }
-            }
+            commit(v) => { root.released(v); }
         }
     }
 }
@@ -347,16 +336,16 @@ export component ColorBody inherits VerticalLayout {
         spacing: 16px;
         Rectangle {
             width: 56px;
-            height: 40px;
-            border-radius: 8px;
+            height: Metrics.tool-size;
+            border-radius: 14px;
             border-width: 1px;
             border-color: #80808080;
             background: root.preview;
         }
         Rectangle {
             horizontal-stretch: 1;
-            height: 40px;
-            border-radius: 8px;
+            height: Metrics.tool-size;
+            border-radius: 14px;
             border-width: root.hex-bad || hex-input.has-focus || Focus.main(root.base) ? 2px : 1px;
             border-color: root.hex-bad ? #f44336 : hex-input.has-focus || Focus.main(root.base) ? Theme.primary : Theme.divider;
             hex-input := TextInput {
@@ -382,7 +371,7 @@ export component ColorBody inherits VerticalLayout {
             }
         }
         Rectangle {
-            width: 40px;
+            width: Metrics.tool-size;
             border-radius: 6px;
             border-width: Focus.main(root.base + 1) ? 2px : 0;
             border-color: Theme.primary;

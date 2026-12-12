@@ -150,6 +150,10 @@ pub fn run(arch: Arch) -> Result<(), String> {
     for name in TEMPLATES {
         copy(&linux.join(name), &res.join(name))?;
     }
+    copy(
+        &root.join("native/crates/livi-ui/ui/fonts/Inter-OFL.txt"),
+        &res.join("Inter-OFL.txt"),
+    )?;
     for legal in ["LICENSE", "NOTICE"] {
         copy(&root.join(legal), &res.join(legal))?;
     }

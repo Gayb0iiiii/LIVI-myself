@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Bold.ttf";
 import "fonts/Roboto-300.ttf";
 import "fonts/Roboto-400.ttf";
 import "fonts/Roboto-500.ttf";
 import "fonts/Roboto-700.ttf";
 import { Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
-import { Nav, Page, PhoneState, TabData } from "nav.slint";
+import { Nav, AppearanceControl, Page, PhoneState, TabData } from "nav.slint";
 import { MediaPage, MediaSource, MediaText, Press, DabState, StationData } from "media.slint";
-import { ProjectionPage, TouchPhase } from "projection.slint";
+import { ProjectionPage, ProjectionState, TouchPhase } from "projection.slint";
 import { SettingsView, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData } from "settings/view.slint";
 import { Dashboard, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData } from "dashboard.slint";
 import { LevelOverlay, PhoneOverlay, OverlayState } from "overlays.slint";
@@ -19,12 +21,11 @@ import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
 
-export { Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaSource, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice }
+export { Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, ProjectionState, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaSource, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice }
 
 export component AppWindow inherits Window {
     in-out property <Page> page: Page.media;
     in property <[TabData]> tabs;
-    in property <image> projection-icon;
     in property <PhoneState> phone;
     in property <string> clock;
     in property <bool> right-hand;
@@ -57,6 +58,10 @@ export component AppWindow inherits Window {
     in-out property <bool> show-spectrum;
     in property <[float]> bands;
 
+    in property <string> day-label: "Day";
+    in property <string> night-label: "Night";
+    callback toggle-theme(bool);
+    callback open-devices();
     callback page-chosen(Page);
     callback touch(TouchPhase, float, float);
     callback video-play-pause();
@@ -71,6 +76,17 @@ export component AppWindow inherits Window {
 
     property <bool> nav-hidden: root.page == Page.projection && root.phone == PhoneState.streaming;
     property <bool> nav-asleep;
+    property <bool> chrome: Theme.wide && !root.nav-hidden && (root.page == Page.media || root.page == Page.projection || root.page == Page.settings);
+    property <length> head-height: root.chrome && root.page != Page.settings ? clamp(root.area-height * 0.136, 78px, 110px) : 0px;
+    property <length> side-pad: clamp(root.area-width * 0.04, 24px, 64px);
+    property <bool> phone-media: !DabState.receiver || DabState.view == MediaSource.phone;
+    property <bool> local-page: root.page == Page.media || root.page == Page.settings || (root.page == Page.projection && !root.nav-hidden);
+    property <bool> entering;
+    page-timer := Timer {
+        running: false;
+        interval: 16ms;
+        triggered => { self.stop(); root.entering = false; }
+    }
 
     public function wake-nav() {
         root.nav-asleep = false;
@@ -94,10 +110,15 @@ export component AppWindow inherits Window {
     }
     changed page => {
         root.wake-nav();
+        root.entering = root.local-page && !Theme.reduced-motion;
+        if (root.entering) {
+            page-timer.start();
+            page-timer.restart();
+        }
     }
 
     title: "LIVI";
-    default-font-family: "Roboto";
+    default-font-family: "Inter";
     preferred-width: 1280px;
     preferred-height: 720px;
     min-width: 320px;
@@ -126,6 +147,21 @@ export component AppWindow inherits Window {
         root.wake-nav();
     }
 
+    // Leave the video, camera and cluster surfaces transparent for the compositor.
+    if root.local-page: Rectangle {
+        x: root.area-left;
+        y: root.area-top;
+        width: root.area-width;
+        height: root.area-height;
+        background: Theme.background;
+        if root.page == Page.media && root.phone-media && root.has-artwork && !Theme.reduced-transparency: Image {
+            width: parent.width;
+            height: parent.height;
+            source: MediaText.backdrop;
+            image-fit: fill;
+            opacity: Theme.dark ? 0.24 : 0.16;
+        }
+    }
     if root.page == Page.telemetry: Dashboard {
         x: root.content-left;
         y: root.content-top;
@@ -142,9 +178,9 @@ export component AppWindow inherits Window {
         if !root.right-hand && !root.nav-hidden: Nav {
             tabs: root.tabs;
             active: root.page;
-            phone: root.phone;
+            projection-label: ProjectionState.label;
             clock: root.clock;
-            right-hand: false;
+            floating: root.chrome;
             asleep: root.nav-asleep;
             select(p) => {
                 root.page = p;
@@ -153,12 +189,27 @@ export component AppWindow inherits Window {
         }
         Rectangle {
             horizontal-stretch: 1;
+            opacity: root.entering && root.local-page && !Theme.reduced-motion ? 0.78 : 1;
+            animate opacity { duration: root.entering || !root.local-page || Theme.reduced-motion ? 0ms : 150ms; easing: ease-out; }
+            if root.head-height > 0px: Text {
+                x: root.side-pad;
+                y: clamp(root.area-height * 0.039, 10px, 30px);
+                height: clamp(root.area-height * 0.089, 56px, 68px);
+                width: parent.width - 2 * root.side-pad - 210px;
+                text: root.page == Page.projection ? ProjectionState.label : root.phone-media ? MediaText.now-playing : DabState.view == MediaSource.fm ? MediaText.fm-source : MediaText.dab-source;
+                font-size: clamp(root.area-height * 0.0445, 20px, 36px);
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
             if root.page == Page.projection: ProjectionPage {
+                y: root.head-height;
                 width: parent.width;
-                height: parent.height;
+                height: max(1px, parent.height - root.head-height);
                 streaming: root.phone == PhoneState.streaming;
                 waiting: root.phone == PhoneState.connected;
-                idle-icon: root.projection-icon;
+                open-devices => { root.open-devices(); }
                 stream-width: root.stream-width;
                 stream-height: root.stream-height;
                 mask: root.main-mask;
@@ -185,8 +236,9 @@ export component AppWindow inherits Window {
                 mirror-leave => { root.mirror-leave(); }
             }
             if root.page == Page.media: MediaPage {
+                y: root.head-height;
                 width: parent.width;
-                height: parent.height;
+                height: max(1px, parent.height - root.head-height);
                 track-title: root.track-title;
                 artist: root.artist;
                 album: root.album;
@@ -226,15 +278,23 @@ export component AppWindow inherits Window {
         if root.right-hand && !root.nav-hidden: Nav {
             tabs: root.tabs;
             active: root.page;
-            phone: root.phone;
+            projection-label: ProjectionState.label;
             clock: root.clock;
-            right-hand: true;
+            floating: root.chrome;
             asleep: root.nav-asleep;
             select(p) => {
                 root.page = p;
                 root.page-chosen(p);
             }
         }
+    }
+
+    if root.chrome && !(root.page == Page.settings && SettingsState.capture-open): AppearanceControl {
+        x: root.area-left + root.area-width - root.side-pad - self.width;
+        y: root.area-top + clamp(root.area-height * 0.039, 10px, 30px);
+        clock: root.clock;
+        action-label: Theme.dark ? root.day-label : root.night-label;
+        toggle => { root.toggle-theme(!Theme.dark); }
     }
 
     LevelOverlay {
@@ -244,7 +304,7 @@ export component AppWindow inherits Window {
     }
     PhoneOverlay {
         window-width: root.area-width;
-        x: root.area-left + root.area-width - self.width - 16px;
+        x: root.area-left + (root.area-width - self.width) / 2;
         y: root.area-top + 16px;
     }
     if TouchCalibrationState.active: TouchCalibration {
@@ -259,7 +319,7 @@ export component SecondaryWindow inherits Window {
     in property <string> window-title;
     title: root.window-title;
     in property <string> empty-label: "No content on this screen";
-    default-font-family: "Roboto";
+    default-font-family: "Inter";
     background: root.has-dashboard ? transparent : #000000;
 
     if root.has-dashboard: Dashboard {

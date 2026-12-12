@@ -508,6 +508,22 @@ pub mod tests {
     }
 
     #[test]
+    fn reduced_effects_survive_reload_without_changing_phone_appearance() {
+        let dir = TempDir::new();
+        let file = file_in(&dir);
+        let initial = file.load(&HostFacts::default());
+        let patch = json!({ "reduceMotion": true, "reduceTransparency": true });
+        let next = file.patch(&initial, &patch).unwrap();
+        file.save(&next).unwrap();
+
+        let restored = file_in(&dir).load(&HostFacts::default());
+        assert!(restored.reduce_motion && restored.reduce_transparency);
+        assert_eq!(restored.appearance_mode, initial.appearance_mode);
+        assert_eq!(restored.dark_mode, initial.dark_mode);
+        assert_eq!(restored.night_modes(), initial.night_modes());
+    }
+
+    #[test]
     fn a_fresh_install_gets_a_random_wifi_password_that_stays() {
         let dir = TempDir::new();
         let first = file_in(&dir).load(&HostFacts::default()).wifi_password;

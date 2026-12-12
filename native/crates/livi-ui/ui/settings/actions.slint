@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { Focus, FocusZone } from "../focus.slint";
 
 export component RowButton inherits Rectangle {
     in property <string> text;
     in property <bool> outlined;
+    // InteractionPage also uses this button inside a fixed 36px action area.
+    in property <bool> in-row;
     in property <bool> enabled: true;
     in property <bool> focused;
     callback clicked();
@@ -16,26 +18,26 @@ export component RowButton inherits Rectangle {
     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
     property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
 
-    width: max(120px, label.preferred-width + 32px);
-    height: 36px;
-    border-radius: 4px;
+    property <length> label-limit: !root.in-row ? 10000px : Metrics.compact ? 98px : 200px;
+    width: min(root.label-limit + 32px, max(root.in-row ? 98px : 120px, label.preferred-width + 32px));
+    height: root.in-row ? Metrics.tool-size : 36px;
+    border-radius: self.height / 2;
     opacity: root.enabled ? 1 : 0.45;
     background: root.filled ? Theme.primary : (root.lit ? Theme.primary.with-alpha(0.08) : transparent);
     border-width: root.filled ? 0 : 1px;
     border-color: Theme.primary.with-alpha(0.5);
-    drop-shadow-blur: root.filled && root.lit ? 16px : 0;
-    drop-shadow-color: Theme.highlight.with-alpha(0.55);
     Rectangle {
-        border-radius: 4px;
+        border-radius: self.height / 2;
         border-width: root.lit ? 2px : 0;
         border-color: Theme.highlight.with-alpha(root.focused ? 0.85 : 0.65);
     }
     label := Text {
         text: root.text;
-        font-size: 14px;
+        font-size: root.in-row ? Metrics.apply-px : 14px;
+        max-width: root.label-limit;
+        overflow: elide;
         font-weight: 500;
-        letter-spacing: 0.4px;
-        color: root.filled ? #000000de : Theme.primary;
+        color: root.filled ? (Theme.dark ? #111821 : #ffffff) : Theme.primary;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -52,12 +54,11 @@ export component ToolButton inherits Rectangle {
 
     property <length> glyph: Metrics.icon-px + 4px;
 
-    property <length> pad: Ui.width < 600px ? 4px : 12px;
-    width: glyph + pad;
-    height: glyph + pad;
+    width: Metrics.tool-size;
+    height: Metrics.tool-size;
     border-radius: self.width / 2;
     opacity: root.enabled ? 1 : 0.38;
-    background: root.focused || (touch.has-hover && root.enabled) ? Theme.text.with-alpha(0.08) : transparent;
+    background: touch.pressed ? Theme.lit-pressed : root.focused || (touch.has-hover && root.enabled) ? Theme.lit : transparent;
     border-width: root.focused ? 2px : 0;
     border-color: Theme.primary;
     Image {

@@ -26,8 +26,7 @@ pub fn now_text() -> String {
             libc::localtime_r(&now, &mut tm);
         },
     }
-    let sep = if tm.tm_sec % 2 == 0 { ':' } else { ' ' };
-    format!("{:02}{sep}{:02}", tm.tm_hour, tm.tm_min)
+    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
 pub fn stamp() -> String {

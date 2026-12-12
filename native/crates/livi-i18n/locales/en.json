@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay connected",
+    "starting": "Starting {{service}}",
+    "waiting": "Waiting for video…",
+    "connectPhone": "Connect your phone",
+    "wireless": "Choose a paired phone or connect via USB.",
+    "phoneUsb": "Use USB for CarPlay or Android Auto.",
+    "connectIphone": "Connect your iPhone",
+    "iphoneUsb": "Plug in via USB to start CarPlay.",
     "dongle": "Dongle",
     "phone": "Phone"
   },
@@ -203,6 +211,8 @@
     "displayBrightness": "Display Brightness",
     "displayBrightnessAuto": "Auto Brightness",
     "darkMode": "Dark Mode",
+    "reduceTransparency": "Reduce Transparency",
+    "reduceMotion": "Reduce Motion",
     "overlayMessages": "Overlay Messages",
     "phoneAppearance": "Phone Appearance",
     "phoneAppearanceAuto": "Auto",
@@ -373,6 +383,8 @@
     "noStations": "No stations yet, scan under Settings > General > DAB+",
     "hideStation": "Hide station",
     "showStation": "Show station",
+    "nowPlaying": "Now Playing",
+    "notPlaying": "Not Playing",
     "noArtwork": "No Artwork"
   },
   "camera": {

@@ -79,6 +79,10 @@ pub struct Config {
     pub last_connected_aa_bt_mac: Option<String>,
 
     pub dark_mode: bool,
+    #[serde(default)]
+    pub reduce_motion: bool,
+    #[serde(default)]
+    pub reduce_transparency: bool,
     pub overlay_messages: bool,
     pub display_brightness: f64,
     pub display_brightness_auto: bool,
@@ -598,6 +602,8 @@ pub fn defaults() -> Config {
         cluster_safe_area_right: 300,
         last_connected_aa_bt_mac: empty(),
         dark_mode: true,
+        reduce_motion: false,
+        reduce_transparency: false,
         overlay_messages: true,
         display_brightness: 1.0,
         display_brightness_auto: true,
@@ -752,6 +758,23 @@ mod tests {
         cfg.set_night_modes(modes);
         cfg.couple_night_modes(|k| asked.iter().any(|(key, _)| *key == k));
         cfg.night_modes()
+    }
+
+    #[test]
+    fn older_configs_keep_effects_and_new_preferences_round_trip() {
+        let mut old = serde_json::to_value(defaults()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("reduceMotion");
+        fields.remove("reduceTransparency");
+        let mut config: Config = serde_json::from_value(old).unwrap();
+        assert!(!config.reduce_motion && !config.reduce_transparency);
+
+        config.reduce_motion = true;
+        config.reduce_transparency = true;
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["reduceMotion"], true);
+        assert_eq!(saved["reduceTransparency"], true);
+        assert_eq!(serde_json::from_value::<Config>(saved).unwrap(), config);
     }
 
     #[test]

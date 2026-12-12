@@ -19,6 +19,8 @@ pub struct Look {
     pub tabs: Vec<Tab>,
     pub right_hand: bool,
     pub dark: bool,
+    pub reduce_motion: bool,
+    pub reduce_transparency: bool,
     pub primary: Option<[u8; 3]>,
     pub highlight: Option<[u8; 3]>,
     pub background: Option<[u8; 3]>,
@@ -90,6 +92,8 @@ pub fn look(config: &Config) -> Look {
         tabs: tabs(config),
         right_hand: config.hand == HandDriveType::Rhd,
         dark,
+        reduce_motion: config.reduce_motion,
+        reduce_transparency: config.reduce_transparency,
         primary: pick(&config.primary_color_dark, &config.primary_color_light),
         highlight: pick(&config.highlight_color_dark, &config.highlight_color_light),
         background: pick(
@@ -162,6 +166,20 @@ mod tests {
                 assert_eq!((size.1 as f32 / s * s) as u32, size.1);
             }
         }
+    }
+
+    #[test]
+    fn motion_and_transparency_change_the_look_independently() {
+        let mut config = defaults();
+        let original = look(&config);
+        config.reduce_motion = true;
+        let still = look(&config);
+        assert_ne!(original, still);
+        assert!(still.reduce_motion && !still.reduce_transparency);
+        config.reduce_transparency = true;
+        let solid = look(&config);
+        assert_ne!(still, solid);
+        assert!(solid.reduce_motion && solid.reduce_transparency);
     }
 
     #[test]

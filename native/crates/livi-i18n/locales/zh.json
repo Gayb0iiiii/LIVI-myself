@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay 已连接",
+    "starting": "正在启动 {{service}}",
+    "waiting": "正在等待视频…",
+    "connectPhone": "请连接手机",
+    "wireless": "选择已配对的手机或通过 USB 连接。",
+    "phoneUsb": "通过 USB 使用 CarPlay 或 Android Auto。",
+    "connectIphone": "请连接 iPhone",
+    "iphoneUsb": "通过 USB 连接以启动 CarPlay。",
     "dongle": "无线适配器",
     "phone": "手机"
   },
@@ -203,6 +211,8 @@
     "displayBrightness": "屏幕亮度",
     "displayBrightnessAuto": "自动亮度",
     "darkMode": "深色模式",
+    "reduceTransparency": "降低透明度",
+    "reduceMotion": "减弱动态效果",
     "overlayMessages": "浮层消息",
     "phoneAppearance": "手机外观",
     "phoneAppearanceAuto": "自动",
@@ -373,6 +383,8 @@
     "noStations": "暂无电台，请在 设置 > 通用 > DAB+ 中扫描",
     "hideStation": "隐藏电台",
     "showStation": "显示电台",
+    "nowPlaying": "正在播放",
+    "notPlaying": "未在播放",
     "noArtwork": "暂无封面"
   },
   "camera": {

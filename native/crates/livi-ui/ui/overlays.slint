@@ -15,22 +15,24 @@ export global OverlayState {
 }
 
 component Card inherits Rectangle {
-    background: #121214b8;
-    border-radius: 14px;
+    background: Theme.reduced-transparency ? Theme.paper : Theme.paper.with-alpha(0.96);
+    border-width: 1px;
+    border-color: Theme.edge;
+    border-radius: self.height / 2;
     drop-shadow-blur: 22px;
     drop-shadow-offset-y: 6px;
-    drop-shadow-color: #00000066;
+    drop-shadow-color: Theme.dark ? #00000040 : #1321361a;
 }
 
 export component LevelOverlay inherits Card {
     in property <length> window-width;
 
-    property <length> bar: clamp(120px, root.window-width * 0.24, 280px);
+    property <length> bar: min(max(0px, root.window-width - 168px), clamp(root.window-width * 0.24, 100px, 280px));
 
     width: row.preferred-width;
     height: row.preferred-height;
     opacity: OverlayState.level-shown ? 1 : 0;
-    animate opacity { duration: 180ms; easing: ease-in-out; }
+    animate opacity { duration: Theme.reduced-motion ? 0ms : 150ms; easing: ease-in-out; }
 
     row := HorizontalLayout {
         padding-left: 20px;
@@ -45,7 +47,7 @@ export component LevelOverlay inherits Card {
             height: 28px;
             y: (parent.height - self.height) / 2;
             source: OverlayState.level-icon;
-            colorize: #ffffffeb;
+            colorize: Theme.text;
         }
         if !OverlayState.level-muted: Rectangle {
             width: root.bar;
@@ -53,7 +55,7 @@ export component LevelOverlay inherits Card {
                 y: (parent.height - self.height) / 2;
                 height: 6px;
                 border-radius: 3px;
-                background: #ffffff40;
+                background: Theme.track;
                 clip: true;
                 Rectangle {
                     x: 0;
@@ -75,7 +77,7 @@ export component LevelOverlay inherits Card {
                 text: OverlayState.level-percent + "%";
                 font-size: 20px;
                 font-weight: 500;
-                color: #ffffffeb;
+                color: Theme.text;
             }
         }
     }
@@ -86,8 +88,8 @@ export component PhoneOverlay inherits Card {
 
     width: min(row.preferred-width, root.window-width * 0.6);
     height: row.preferred-height;
-    opacity: OverlayState.phone-shown ? 1 : 0;
-    animate opacity { duration: OverlayState.phone-shown ? 180ms : 330ms; easing: ease-in-out; }
+    opacity: OverlayState.phone-shown && !OverlayState.level-shown ? 1 : 0;
+    animate opacity { duration: Theme.reduced-motion || OverlayState.level-shown ? 0ms : 180ms; easing: ease-in-out; }
 
     row := HorizontalLayout {
         padding-left: 20px;
@@ -101,13 +103,13 @@ export component PhoneOverlay inherits Card {
             height: 28px;
             y: (parent.height - self.height) / 2;
             source: OverlayState.phone-icon;
-            colorize: #ffffffeb;
+            colorize: Theme.text;
         }
         Text {
             text: OverlayState.phone-name;
             font-size: 20px;
             font-weight: 500;
-            color: #ffffffeb;
+            color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
         }

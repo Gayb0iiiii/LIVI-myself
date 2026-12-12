@@ -134,16 +134,8 @@ pub fn statistics(state: &Value, t: &Strings) -> Vec<Row> {
             percentage("cpuUsagePercent"),
         ),
         mono(
-            t.t("systemStatistics.cpuFrequency", "CPU frequency"),
-            frequency("cpuFrequencyMhz"),
-        ),
-        mono(
             t.t("systemStatistics.gpuUsage", "GPU usage"),
             percentage("gpuUsagePercent"),
-        ),
-        mono(
-            t.t("systemStatistics.gpuFrequency", "GPU frequency"),
-            frequency("gpuFrequencyMhz"),
         ),
         mono(
             t.t("systemStatistics.memory", "Memory"),
@@ -153,14 +145,6 @@ pub fn statistics(state: &Value, t: &Strings) -> Vec<Row> {
             t.t("systemStatistics.storage", "Storage"),
             capacity("storageTotalBytes", "storageAvailableBytes", false),
         ),
-        mono(
-            t.t("systemStatistics.storageLocation", "Storage location"),
-            stats["storagePath"]
-                .as_str()
-                .filter(|p| !p.is_empty())
-                .map_or_else(unavailable, str::to_owned),
-        ),
-        mono(t.t("systemStatistics.uptime", "Uptime"), uptime),
     ];
     let sensors: Vec<Row> = stats["temperatures"]
         .as_array()
@@ -180,6 +164,24 @@ pub fn statistics(state: &Value, t: &Strings) -> Vec<Row> {
     } else {
         rows.extend(sensors);
     }
+    rows.extend([
+        mono(
+            t.t("systemStatistics.cpuFrequency", "CPU frequency"),
+            frequency("cpuFrequencyMhz"),
+        ),
+        mono(
+            t.t("systemStatistics.gpuFrequency", "GPU frequency"),
+            frequency("gpuFrequencyMhz"),
+        ),
+        mono(t.t("systemStatistics.uptime", "Uptime"), uptime),
+        mono(
+            t.t("systemStatistics.storageLocation", "Storage location"),
+            stats["storagePath"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map_or_else(unavailable, str::to_owned),
+        ),
+    ]);
     rows
 }
 

@@ -12,44 +12,49 @@ export enum PhoneState { none, connected, streaming }
 export struct TabData {
     page: Page,
     icon: image,
+    label: string,
 }
 
 component Tab inherits Rectangle {
-    in property <Page> page;
     in property <image> icon;
+    in property <string> label;
     in property <bool> active;
     in property <bool> focused;
-    in property <PhoneState> phone;
-    in property <bool> enabled: true;
+    in property <bool> enabled;
+    in property <bool> labelled;
     callback clicked();
 
-    property <bool> cursor: touch.has-hover || root.focused;
-    property <color> tint: page == Page.projection
-        ? (phone == PhoneState.streaming ? Theme.highlight : phone == PhoneState.connected ? Theme.text : Theme.text-disabled)
-        : root.active ? Theme.text : Theme.text-secondary;
-
-    vertical-stretch: 1;
-    min-height: Ui.icon-size;
-    preferred-height: Ui.icon-size + (Ui.xs-icons ? 10px : 20px);
+    property <color> tint: root.active || root.focused ? Theme.primary : Theme.text-secondary;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
 
     Rectangle {
-        width: min(Ui.icon-size + 16px, root.height);
-        height: self.width;
-        border-radius: 12px;
-        background: root.active ? Theme.lit-pressed : touch.pressed ? Theme.lit : transparent;
-        border-width: root.cursor ? 2px : 0;
-        border-color: Theme.primary;
-        animate background { duration: 120ms; }
+        width: parent.width - (touch.pressed && !Theme.reduced-motion ? 10px : 4px);
+        height: parent.height - (touch.pressed && !Theme.reduced-motion ? 12px : 8px);
+        border-radius: min(self.width, self.height) / 2;
+        border-color: root.focused ? Theme.primary : Theme.edge;
+        border-width: root.focused ? 3px : root.active ? 1px : 0px;
+        background: touch.pressed ? Theme.lit-pressed : root.active ? Theme.selection : touch.has-hover ? Theme.lit : transparent;
+        animate background, width, height { duration: Theme.reduced-motion ? 0ms : 120ms; easing: ease-out; }
     }
-
     Image {
-        width: Ui.icon-size;
-        height: Ui.icon-size;
-        colorize: root.cursor ? Theme.primary : root.tint;
-        opacity: root.active || root.cursor || root.page == Page.projection ? 1 : 0.7;
+        width: root.labelled ? clamp(root.height * 0.32, 24px, 36px) : min(Ui.icon-size, root.height - 4px);
+        height: self.width;
+        y: (root.height - self.height) / 2 - (root.labelled ? 11px : 0px);
+        colorize: root.tint;
         source: root.icon;
     }
-
+    if root.labelled: Text {
+        width: parent.width - 8px;
+        y: root.height / 2 + 9px;
+        color: root.tint;
+        text: root.label;
+        font-size: root.width >= 92px ? 16px : 14px;
+        horizontal-alignment: center;
+        overflow: elide;
+        font-weight: root.active ? 700 : 500;
+    }
     touch := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
@@ -59,45 +64,88 @@ component Tab inherits Rectangle {
 export component Nav inherits Rectangle {
     in property <[TabData]> tabs;
     in property <Page> active;
-    in property <PhoneState> phone;
+    in property <string> projection-label;
     in property <string> clock;
-    in property <bool> right-hand;
+    in property <bool> floating;
     in property <bool> asleep;
     callback select(Page);
 
-    width: Ui.xs-icons ? Ui.nav-width : max(Ui.icon-size + 16px, Ui.show-clock ? clock-text.preferred-width : 0) + 2 * Ui.nav-pad + 1px;
-    background: Theme.background;
+    property <length> status-h: !root.floating && Ui.show-clock ? (Ui.xs-icons ? 28px : 40px) : 0px;
+    property <length> available: max(0px, root.height - root.status-h - (root.floating ? 118px : 0px));
+    property <length> stride: min(root.floating ? 112px : 90px, root.available / max(1, root.tabs.length));
+    width: root.floating ? clamp(Ui.width * 0.121, 120px, 160px) : Ui.xs-icons ? 56px : 72px;
+    background: root.floating ? transparent : Theme.background;
     opacity: root.asleep ? 0 : 1;
-    animate opacity { duration: 220ms; easing: ease; }
+    animate opacity { duration: Theme.reduced-motion ? 0ms : 180ms; easing: ease; }
 
-    VerticalLayout {
-        Rectangle {
-            visible: Ui.show-clock;
-            height: Ui.show-clock ? clock-text.preferred-height + 16px : 0;
-            clock-text := Text {
-                x: (parent.width - self.width) / 2;
-                y: 16px;
-                text: root.clock;
-                color: Theme.text;
-                font-size: Ui.xs-icons ? 16px : 20px;
-                font-weight: 500;
-            }
-        }
+    if root.status-h > 0px: Text {
+        y: 0;
+        height: root.status-h;
+        text: root.clock;
+        color: Theme.text;
+        font-size: Ui.xs-icons ? 15px : 19px;
+        vertical-alignment: center;
+        font-weight: 700;
+    }
+    rail := Rectangle {
+        width: root.floating ? min(114px, root.width - 18px) : root.width;
+        height: root.stride * root.tabs.length + (root.floating ? 16px : 0px);
+        y: root.status-h + (root.height - root.status-h - self.height) / 2
+            + (root.floating ? min(22px, (root.height - self.height) * 0.24) : 0px);
+        border-radius: self.width / 2;
+        background: root.floating ? Theme.glass : transparent;
+        border-width: root.floating ? 1px : 0px;
+        border-color: Theme.edge;
         for tab[i] in root.tabs: Tab {
-            page: tab.page;
+            y: (root.floating ? 8px : 0px) + i * root.stride;
+            height: root.stride;
+            width: parent.width - (root.floating ? 14px : 4px);
             icon: tab.icon;
+            label: tab.page == Page.projection ? root.projection-label : tab.label;
+            labelled: root.floating && root.stride >= 74px;
             focused: Focus.nav(i);
             active: tab.page == root.active;
-            phone: root.phone;
             enabled: !root.asleep;
             clicked => { root.select(tab.page); }
         }
-        if root.tabs.length == 0: Rectangle { vertical-stretch: 1; }
     }
+}
 
+export component AppearanceControl inherits Rectangle {
+    in property <string> clock;
+    in property <string> action-label;
+    callback toggle();
+    width: 200px;
+    height: clamp(Ui.height * 0.089, 56px, 68px);
+    Text {
+        x: 0;
+        width: parent.width - root.height - 22px;
+        height: parent.height;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        text: root.clock;
+        font-size: 24px;
+        font-weight: 700;
+        color: Theme.text;
+    }
     Rectangle {
-        x: root.right-hand ? 0 : parent.width - 1px;
-        width: 1px;
-        background: Theme.hairline;
+        x: root.width - root.height;
+        width: root.height;
+        height: root.height;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: Theme.edge;
+        background: touch.pressed ? Theme.lit-pressed : Theme.glass;
+        accessible-role: button;
+        accessible-label: root.action-label;
+        accessible-action-default => { root.toggle(); }
+        Image {
+            source: Theme.dark ? @image-url("icons/Daylight.svg") : @image-url("icons/DarkModeOutlined.svg");
+            width: touch.pressed && !Theme.reduced-motion ? 26px : 31px;
+            height: self.width;
+            colorize: Theme.text;
+            animate width { duration: Theme.reduced-motion ? 0ms : 100ms; easing: ease-out; }
+        }
+        touch := TouchArea { clicked => { root.toggle(); } }
     }
 }

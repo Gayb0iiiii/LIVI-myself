@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay verbunden",
+    "starting": "{{service}} wird gestartet",
+    "waiting": "Warten auf Video…",
+    "connectPhone": "Telefon verbinden",
+    "wireless": "Gekoppeltes Telefon wählen oder per USB verbinden.",
+    "phoneUsb": "Per USB mit CarPlay oder Android Auto verbinden.",
+    "connectIphone": "iPhone verbinden",
+    "iphoneUsb": "Per USB verbinden, um CarPlay zu starten.",
     "dongle": "Dongle",
     "phone": "Telefon"
   },
@@ -203,6 +211,8 @@
     "displayBrightness": "Display-Helligkeit",
     "displayBrightnessAuto": "Automatische Helligkeit",
     "darkMode": "Dark Mode",
+    "reduceTransparency": "Transparenz reduzieren",
+    "reduceMotion": "Bewegung reduzieren",
     "overlayMessages": "Overlay-Meldungen",
     "phoneAppearance": "Erscheinungsbild Telefon",
     "phoneAppearanceAuto": "Auto",
@@ -373,6 +383,8 @@
     "noStations": "Noch keine Sender, Suche unter Einstellungen > Allgemein > DAB+",
     "hideStation": "Sender ausblenden",
     "showStation": "Sender einblenden",
+    "nowPlaying": "Aktuelle Wiedergabe",
+    "notPlaying": "Keine Wiedergabe",
     "noArtwork": "Kein Cover"
   },
   "camera": {

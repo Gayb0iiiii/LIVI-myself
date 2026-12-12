@@ -235,14 +235,14 @@ fn offline_label(t: &Strings, o: &Offer) -> String {
 
 pub fn default_color(path: &str) -> &'static str {
     match path {
-        "primaryColorDark" => "#00adad",
-        "primaryColorLight" => "#008585",
-        "highlightColorLight" => "#007575",
-        "backgroundColorDark" => "#000000",
-        "backgroundColorLight" => "#f5f5f5",
-        "textColorDark" => "#ffffff",
-        "textColorLight" => "#000000",
-        _ => "#009494",
+        "primaryColorDark" => "#94caff",
+        "primaryColorLight" => "#0058b8",
+        "highlightColorLight" => "#1267c9",
+        "backgroundColorDark" => "#11151c",
+        "backgroundColorLight" => "#ecf0f5",
+        "textColorDark" => "#f6f7fb",
+        "textColorLight" => "#151c27",
+        _ => "#529eea",
     }
 }
 
@@ -882,6 +882,25 @@ mod tests {
                 Change::Config(json!({ "audioOutputDeviceLabel": "HDMI" })),
             ]
         );
+    }
+
+    #[test]
+    fn appearance_effect_switches_write_live_config_changes() {
+        use livi_core_proto::apply::{Takes, takes};
+
+        let s = Settings::new(schema());
+        for key in ["reduceMotion", "reduceTransparency"] {
+            let path = s.find(&["appearance", key]).unwrap();
+            let (index, parent) = path.split_last().unwrap();
+            assert_eq!(takes(key), Takes::Now);
+            for enabled in [false, true] {
+                let state = json!({ "config": { (key): enabled } });
+                assert_eq!(
+                    s.toggle(parent, *index, &state),
+                    Some(Change::Config(json!({ (key): !enabled })))
+                );
+            }
+        }
     }
 
     #[test]

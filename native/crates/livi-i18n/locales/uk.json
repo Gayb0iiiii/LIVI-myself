@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay підключено",
+    "starting": "Запуск {{service}}",
+    "waiting": "Очікування відео…",
+    "connectPhone": "Підключіть телефон",
+    "wireless": "Виберіть спарений телефон або підключіть через USB.",
+    "phoneUsb": "Для CarPlay чи Android Auto використовуйте USB.",
+    "connectIphone": "Підключіть iPhone",
+    "iphoneUsb": "Підключіть через USB, щоб запустити CarPlay.",
     "dongle": "Адаптер",
     "phone": "Телефон"
   },
@@ -203,6 +211,8 @@
     "displayBrightness": "Яскравість дисплея",
     "displayBrightnessAuto": "Автояскравість",
     "darkMode": "Темний режим",
+    "reduceTransparency": "Зменшити прозорість",
+    "reduceMotion": "Зменшити рух",
     "overlayMessages": "Накладені повідомлення",
     "phoneAppearance": "Вигляд телефону",
     "phoneAppearanceAuto": "Авто",
@@ -373,6 +383,8 @@
     "noStations": "Станцій ще немає, шукайте в Налаштування > Загальні > DAB+",
     "hideStation": "Приховати станцію",
     "showStation": "Показати станцію",
+    "nowPlaying": "Зараз грає",
+    "notPlaying": "Нічого не відтворюється",
     "noArtwork": "Немає обкладинки"
   },
   "camera": {

@@ -84,12 +84,12 @@ pub fn shown() -> Vec<[u8; 4]> {
     shown
 }
 
-/// Without system fonts the generic families (monospace...) find no font, Roboto stands in for them.
+/// Without system fonts the generic families (monospace...) find no font, Inter stands in for them.
 #[cfg(kms)]
 pub fn stand_in_generics() {
     use slint::fontique_012::fontique::GenericFamily;
     let mut collection = slint::fontique_012::shared_collection();
-    let Some(roboto) = collection.family_id("Roboto") else {
+    let Some(inter) = collection.family_id("Inter") else {
         return;
     };
     for generic in [
@@ -98,7 +98,7 @@ pub fn stand_in_generics() {
         GenericFamily::Monospace,
     ] {
         if collection.generic_families(generic).next().is_none() {
-            collection.set_generic_families(generic, std::iter::once(roboto));
+            collection.set_generic_families(generic, std::iter::once(inter));
         }
     }
 }

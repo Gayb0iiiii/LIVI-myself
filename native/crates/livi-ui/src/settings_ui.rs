@@ -44,6 +44,7 @@ const SLIDE_EVERY: Duration = Duration::from_millis(100);
 struct Controller {
     model: Settings,
     stack: Vec<usize>,
+    from_projection: bool,
     strings: Strings,
     hsl: Option<Hsl>,
     last_slide: Option<Instant>,
@@ -112,6 +113,7 @@ pub fn set_language(lang: &str) {
 pub fn open_path(ui: &AppWindow, client: &Client, path: &str) {
     let keys: Vec<&str> = path.split('/').filter(|k| !k.is_empty()).collect();
     with(|c| {
+        c.from_projection = false;
         if let Some(stack) = c.model.find(&keys) {
             c.stack = stack;
         }
@@ -120,7 +122,10 @@ pub fn open_path(ui: &AppWindow, client: &Client, path: &str) {
 }
 
 pub fn reset_to_root(ui: &AppWindow, client: &Client) {
-    with(|c| c.stack.clear());
+    with(|c| {
+        c.stack.clear();
+        c.from_projection = false;
+    });
     render(ui, client);
 }
 
@@ -202,6 +207,7 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
         *c = Some(Controller {
             model: Settings::new(schema()).with_facts(facts()),
             stack: Vec::new(),
+            from_projection: false,
             strings: Strings::readable(lang, &crate::fonts::shown()),
             hsl: None,
             last_slide: None,
@@ -216,9 +222,26 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
     let weak = ui.as_weak();
     calibrate_touch::wire(ui, client);
 
+    ui.on_open_devices({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_page() == Page::Projection && ui.get_phone() != crate::PhoneState::Streaming {
+                crate::open_path(&ui, "/settings/devices");
+                with(|c| c.from_projection = true);
+            }
+        }
+    });
     s.on_back({
         let (weak, client) = (weak.clone(), client.clone());
         move || {
+            if with(|c| c.from_projection && c.stack.len() == 1 && c.browser.is_none())
+                == Some(true)
+                && let Some(ui) = weak.upgrade()
+            {
+                crate::choose(&ui, Page::Projection);
+                return;
+            }
             act(&weak, &client, |c, _| match c.browser.as_mut() {
                 Some(b) => {
                     if !b.up() {
@@ -634,6 +657,9 @@ pub fn render(ui: &AppWindow, client: &Client) {
 }
 
 pub fn leave(client: &Client) {
-    with(|c| c.browser = None);
+    with(|c| {
+        c.browser = None;
+        c.from_projection = false;
+    });
     follow_watches(client, Vec::new());
 }

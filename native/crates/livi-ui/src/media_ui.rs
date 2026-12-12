@@ -11,7 +11,7 @@ use livi_core_proto::message::{Action, MediaControl};
 use livi_ui_model::media::{Guess, Playback, Pressed, Station};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel};
 
-use crate::media::{EMPTY, MediaView, Pixels, RadioView, Radios};
+use crate::media::{MediaView, Pixels, RadioView, Radios};
 use crate::{AppWindow, DabState, MediaSource, MediaText, Page, Press, StationData};
 
 const UI_INTERVAL: Duration = Duration::from_millis(120);
@@ -105,16 +105,9 @@ pub fn silent(ui: &AppWindow, on: bool) {
 }
 
 pub fn apply_media(ui: &AppWindow, client: Option<&Client>, mut m: MediaView) {
-    let plain = |s: &str| {
-        if s == EMPTY {
-            String::new()
-        } else {
-            s.to_owned()
-        }
-    };
     let meta = (
-        plain(&m.title),
-        plain(&m.artist),
+        m.title.clone(),
+        m.artist.clone(),
         m.album.clone(),
         m.duration_ms,
     );
@@ -125,12 +118,19 @@ pub fn apply_media(ui: &AppWindow, client: Option<&Client>, mut m: MediaView) {
     ui.set_can_seek(m.can_seek);
     ui.set_total_ms(m.duration_ms as f32);
     let artwork = m.artwork.take();
+    if artwork.is_some() {
+        ui.global::<MediaText>()
+            .set_backdrop(m.backdrop.map(Image::from_rgba8).unwrap_or_default());
+    }
     match &artwork {
         Some(Some(buf)) => {
             ui.set_artwork(Image::from_rgba8(buf.clone()));
             ui.set_has_artwork(true);
         }
-        Some(None) => ui.set_has_artwork(false),
+        Some(None) => {
+            ui.set_has_artwork(false);
+            ui.set_artwork(Image::default());
+        }
         None => {}
     }
     let track = format!("{}\u{1f}{}", ui.get_track_title(), ui.get_artist());
@@ -367,7 +367,8 @@ pub fn set_texts(ui: &AppWindow, tr: impl Fn(&str, &str) -> String) {
     t.set_fm_source(tr("media.fmSource", "FM").into());
     t.set_no_stations(tr("media.noStations", "No stations yet").into());
     t.set_no_fm_stations(tr("media.noFmStations", "No stations yet").into());
-    t.set_no_artwork(tr("media.noArtwork", "No Artwork").into());
+    t.set_not_playing(tr("media.notPlaying", "Not Playing").into());
+    t.set_now_playing(tr("media.nowPlaying", "Now Playing").into());
 }
 
 fn flash(ui: &AppWindow, which: Pressed) {
