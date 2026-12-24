@@ -5,11 +5,9 @@
 use std::collections::HashMap;
 
 use base64::Engine;
-use livi_core_proto::state::{Protocol, State};
+use livi_core_proto::state::{DeviceStatus, Protocol, State};
 use livi_ui_model::media::{Radio, Station, dab, fm};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
-
-const EMPTY: &str = "—";
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
@@ -23,6 +21,7 @@ pub struct MediaView {
     pub playing: bool,
     pub can_seek: bool,
     pub artwork: Option<Option<Pixels>>,
+    pub backdrop: Option<Pixels>,
     artwork_raw: Option<Option<String>>,
     pub session: String,
 }
@@ -30,7 +29,11 @@ pub struct MediaView {
 impl MediaView {
     pub fn decode(&mut self) {
         if let Some(raw) = self.artwork_raw.take() {
-            self.artwork = Some(raw.as_deref().and_then(decode));
+            // The existing decode worker owns this resize. Retain just a handful of
+            // colour samples to stretch behind the player, never a per-frame blur.
+            let artwork = raw.as_deref().and_then(decode);
+            self.backdrop = artwork.as_ref().and_then(backdrop);
+            self.artwork = Some(artwork);
         }
     }
 }
@@ -62,8 +65,18 @@ struct ShownLogos {
     pixels: Vec<Option<Pixels>>,
 }
 
-fn text_or_dash(v: Option<String>) -> String {
-    v.filter(|s| !s.is_empty()).unwrap_or_else(|| EMPTY.into())
+fn backdrop(art: &Pixels) -> Option<Pixels> {
+    let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+        art.width(),
+        art.height(),
+        art.as_bytes(),
+    )?;
+    let tiny = image::imageops::resize(&image, 6, 6, image::imageops::FilterType::Triangle);
+    Some(SharedPixelBuffer::clone_from_slice(tiny.as_raw(), 6, 6))
+}
+
+fn metadata(value: Option<String>) -> String {
+    value.filter(|s| !s.trim().is_empty()).unwrap_or_default()
 }
 
 impl MediaReader {
@@ -74,15 +87,29 @@ impl MediaReader {
             self.artwork = now.artwork.clone();
             now.artwork.clone()
         });
+        let duration_ms = now
+            .duration_ms
+            .filter(|ms| ms.is_finite() && *ms > 0.0)
+            .unwrap_or_default();
+        let source = now.app.filter(|s| !s.trim().is_empty()).or_else(|| {
+            let active = sessions.active?;
+            let device = state
+                .devices
+                .iter()
+                .find(|d| d.status == DeviceStatus::Active && d.protocol == Some(active))?;
+            device.name.clone().or_else(|| device.model.clone())
+        });
         MediaView {
-            title: text_or_dash(now.title),
-            artist: text_or_dash(now.artist),
-            album: now.album.unwrap_or_default(),
-            app: now.app.unwrap_or_default(),
-            duration_ms: now.duration_ms.unwrap_or(0.0),
+            title: metadata(now.title),
+            artist: metadata(now.artist),
+            album: metadata(now.album),
+            app: metadata(source),
+            duration_ms,
             elapsed_ms: now.elapsed_ms,
             playing: now.playing.unwrap_or(false),
-            can_seek: matches!(sessions.active, Some(Protocol::Carplay | Protocol::Airplay)),
+            can_seek: duration_ms > 0.0
+                && matches!(sessions.active, Some(Protocol::Carplay | Protocol::Airplay)),
+            backdrop: None,
             artwork: None,
             artwork_raw,
             session: format!("{:?}:{}", sessions.active, sessions.position),
@@ -186,6 +213,45 @@ mod tests {
             logo: Some(logo.into()),
         }];
         state
+    }
+
+    #[test]
+    fn idle_and_live_audio_do_not_offer_a_seek_target() {
+        let mut reader = MediaReader::default();
+        let mut s = State::default();
+        let idle = reader.read(&s);
+        assert!(idle.title.is_empty() && idle.artist.is_empty() && idle.app.is_empty());
+        s.sessions.active = Some(Protocol::Carplay);
+        s.now_playing.playing = Some(true);
+        for duration in [None, Some(0.0), Some(-1.0), Some(f64::NAN)] {
+            s.now_playing.duration_ms = duration;
+            assert!(!reader.read(&s).can_seek);
+        }
+        s.now_playing.duration_ms = Some(12_000.0);
+        assert!(reader.read(&s).can_seek);
+        s.sessions.active = Some(Protocol::Androidauto);
+        assert!(!reader.read(&s).can_seek);
+    }
+
+    #[test]
+    fn backdrop_only_changes_when_the_cover_changes() {
+        let mut reader = MediaReader::default();
+        let mut s = State::default();
+        s.now_playing.artwork = Some(png());
+        let mut first = reader.read(&s);
+        first.decode();
+        let tiny = first.backdrop.unwrap();
+        assert_eq!((tiny.width(), tiny.height()), (6, 6));
+
+        s.now_playing.elapsed_ms = Some(2000.0);
+        let mut tick = reader.read(&s);
+        tick.decode();
+        assert!(tick.artwork.is_none() && tick.backdrop.is_none());
+        s.now_playing.artwork = None;
+        let mut cleared = reader.read(&s);
+        cleared.decode();
+        assert!(matches!(cleared.artwork, Some(None)));
+        assert!(cleared.backdrop.is_none());
     }
 
     #[test]

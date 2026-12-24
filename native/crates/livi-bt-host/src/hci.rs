@@ -15,10 +15,12 @@ pub const LINK_KEY_NEGATIVE_REPLY: u16 = 0x040c;
 pub const PIN_CODE_NEGATIVE_REPLY: u16 = 0x040e;
 pub const AUTHENTICATION_REQUESTED: u16 = 0x0411;
 pub const SET_CONNECTION_ENCRYPTION: u16 = 0x0413;
+pub const REMOTE_NAME_REQUEST: u16 = 0x0419;
 pub const ACCEPT_SYNC_CONNECTION: u16 = 0x0429;
 pub const REJECT_SYNC_CONNECTION: u16 = 0x042a;
 pub const IO_CAPABILITY_REPLY: u16 = 0x042b;
 pub const USER_CONFIRM_REPLY: u16 = 0x042c;
+pub const USER_CONFIRM_NEGATIVE_REPLY: u16 = 0x042d;
 pub const WRITE_DEFAULT_LINK_POLICY: u16 = 0x080f;
 pub const SET_EVENT_MASK: u16 = 0x0c01;
 pub const RESET: u16 = 0x0c03;
@@ -43,12 +45,9 @@ pub fn text(addr: &Addr) -> String {
 }
 
 pub fn parse_addr(text: &str) -> Option<Addr> {
-    let mut out = [0u8; 6];
-    let mut parts = text.trim().split(':');
-    for byte in out.iter_mut().rev() {
-        *byte = u8::from_str_radix(parts.next()?, 16).ok()?;
-    }
-    parts.next().is_none().then_some(out)
+    let mut out = livi_base::hex::parse_mac(text)?;
+    out.reverse();
+    Some(out)
 }
 
 pub fn command(opcode: u16, params: &[u8]) -> Vec<u8> {
@@ -104,6 +103,11 @@ pub enum Event {
         credits: u8,
         status: u8,
     },
+    RemoteName {
+        status: u8,
+        addr: Addr,
+        name: String,
+    },
     ConnectionRequest {
         addr: Addr,
         link: u8,
@@ -145,7 +149,10 @@ pub enum Event {
         io: u8,
         auth: u8,
     },
-    UserConfirmationRequest(Addr),
+    UserConfirmationRequest {
+        addr: Addr,
+        passkey: u32,
+    },
     SimplePairingComplete {
         status: u8,
         addr: Addr,
@@ -175,6 +182,11 @@ fn addr_at(p: &[u8], at: usize) -> Option<Addr> {
 
 fn u16_at(p: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*p.get(at)?, *p.get(at + 1)?]))
+}
+
+fn text_at(p: &[u8]) -> String {
+    let end = p.iter().position(|b| *b == 0).unwrap_or(p.len());
+    String::from_utf8_lossy(&p[..end]).trim().to_string()
 }
 
 pub fn event(pkt: &[u8]) -> Option<Event> {
@@ -219,6 +231,11 @@ pub fn event(pkt: &[u8]) -> Option<Event> {
             credits: *p.get(1)?,
             opcode: u16_at(p, 2)?,
         },
+        0x07 => Event::RemoteName {
+            status: *p.first()?,
+            addr: addr_at(p, 1)?,
+            name: text_at(p.get(7..).unwrap_or_default()),
+        },
         0x10 => Event::HardwareError(*p.first()?),
         0x13 => {
             let count = usize::from(*p.first()?);
@@ -252,7 +269,10 @@ pub fn event(pkt: &[u8]) -> Option<Event> {
             io: *p.get(6)?,
             auth: *p.get(8)?,
         },
-        0x33 => Event::UserConfirmationRequest(addr_at(p, 0)?),
+        0x33 => Event::UserConfirmationRequest {
+            addr: addr_at(p, 0)?,
+            passkey: u32::from_le_bytes(p.get(6..10)?.try_into().ok()?),
+        },
         0x36 => Event::SimplePairingComplete {
             status: *p.first()?,
             addr: addr_at(p, 1)?,

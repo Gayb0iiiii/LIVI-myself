@@ -17,6 +17,8 @@ pub struct State {
     pub sessions: Sessions,
     pub now_playing: NowPlaying,
     #[serde(default)]
+    pub audio: Option<AudioStream>,
+    #[serde(default)]
     pub video_playback: Option<VideoPlayback>,
     pub navigation: Navigation,
     pub system: System,
@@ -29,7 +31,24 @@ pub struct State {
     pub dab: Dab,
     #[serde(default)]
     pub fm: Fm,
+    #[serde(default)]
+    pub interaction: Option<Interaction>,
     pub config: Config,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Interaction {
+    Pairing {
+        id: u32,
+        name: String,
+        mac: String,
+        passkey: Option<u32>,
+    },
 }
 
 impl State {
@@ -41,6 +60,7 @@ impl State {
             "front" => self.front = read(value)?,
             "sessions" => self.sessions = read(value)?,
             "nowPlaying" => self.now_playing = read(value)?,
+            "audio" => self.audio = read(value)?,
             "videoPlayback" => self.video_playback = read(value)?,
             "navigation" => self.navigation = read(value)?,
             "system" => self.system = read(value)?,
@@ -52,6 +72,7 @@ impl State {
             "cluster" => self.cluster = read(value)?,
             "dab" => self.dab = read(value)?,
             "fm" => self.fm = read(value)?,
+            "interaction" => self.interaction = read(value)?,
             "config" => self.config = read(value)?,
             _ => return Err(format!("unknown section {section}")),
         }
@@ -188,7 +209,13 @@ pub struct Release {
     pub commit: String,
     pub run: String,
     pub url: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub digest: Option<String>,
 }
+
+pub const UPDATE_ABORTED: &str = "Aborted";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -216,6 +243,18 @@ pub struct Mfi {
     pub identity: bool,
     pub generation: Option<u8>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub probed: bool,
+    #[serde(default)]
+    pub chip: Option<MfiChip>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MfiChip {
+    pub bus: u32,
+    pub address: u16,
+    pub generation: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -255,6 +294,8 @@ pub enum DeviceStatus {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct System {
+    #[serde(default)]
+    pub statistics: SystemStatistics,
     pub wifi_interfaces: Vec<String>,
     pub bt_adapters: Vec<String>,
     pub interface_models: BTreeMap<String, String>,
@@ -265,10 +306,44 @@ pub struct System {
     pub wifi_countries: Vec<String>,
     pub displays: Vec<Display>,
     pub displays_settable: bool,
+    pub mfi_on_board: bool,
     pub audio_sinks: Vec<AudioDevice>,
     pub audio_sources: Vec<AudioDevice>,
     pub start_page: String,
     pub fonts: Vec<String>,
+    pub utc_offset_minutes: Option<i32>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub display_off: bool,
+    #[serde(default)]
+    pub screen_mm: Option<(u32, u32)>,
+    #[serde(default)]
+    pub apply_pending: bool,
+}
+
+/// Host measurements. Missing or unsupported readings stay null, never zero.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SystemStatistics {
+    pub cpu_usage_percent: Option<f64>,
+    pub cpu_frequency_mhz: Option<f64>,
+    pub gpu_usage_percent: Option<f64>,
+    pub gpu_frequency_mhz: Option<f64>,
+    pub memory_total_bytes: Option<u64>,
+    pub memory_available_bytes: Option<u64>,
+    pub storage_total_bytes: Option<u64>,
+    pub storage_available_bytes: Option<u64>,
+    pub storage_path: Option<String>,
+    pub uptime_seconds: Option<f64>,
+    pub temperatures: Vec<SystemTemperature>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTemperature {
+    pub name: String,
+    pub celsius: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -386,6 +461,20 @@ pub struct NowPlaying {
     pub artwork: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStream {
+    pub codec: String,
+    pub rate: u32,
+    pub bits: u8,
+    pub channels: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buffered: Option<bool>,
+    pub buffer_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_ms: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoPlayback {
@@ -438,6 +527,8 @@ pub struct Display {
     pub panel: String,
     pub screen: Option<Screen>,
     pub current: Option<String>,
+    #[serde(default)]
+    pub panel_default: Option<String>,
     pub modes: Vec<String>,
     pub touch: Vec<String>,
 }
@@ -470,6 +561,17 @@ impl<T> PerScreen<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statistics_defaults_preserve_older_system_messages() {
+        let mut value = serde_json::to_value(System::default()).unwrap();
+        value.as_object_mut().unwrap().remove("statistics");
+        let system: System = serde_json::from_value(value).unwrap();
+        let encoded = serde_json::to_value(system).unwrap();
+        assert!(encoded["statistics"].is_object());
+        assert_eq!(encoded["statistics"]["cpuUsagePercent"], Value::Null);
+        assert_eq!(encoded["statistics"]["temperatures"], serde_json::json!([]));
+    }
 
     #[test]
     fn every_section_reads_back_what_the_core_wrote() {

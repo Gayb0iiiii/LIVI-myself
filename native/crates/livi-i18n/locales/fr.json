@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay connecté",
+    "starting": "Démarrage de {{service}}",
+    "waiting": "En attente de la vidéo…",
+    "connectPhone": "Connectez votre téléphone",
+    "wireless": "Choisissez un téléphone jumelé ou utilisez le port USB.",
+    "phoneUsb": "Utilisez le port USB pour CarPlay ou Android Auto.",
+    "connectIphone": "Connectez votre iPhone",
+    "iphoneUsb": "Branchez-le en USB pour lancer CarPlay.",
     "dongle": "Dongle",
     "phone": "Téléphone"
   },
@@ -23,7 +31,6 @@
     "wifiCountry": "Pays Wi-Fi",
     "wifiInterface": "Interface Wi-Fi",
     "btAdapter": "Interface Bluetooth",
-    "dongleSwitchedOff": "LIVI Link (désactivé)",
     "wifiDedicatedInterface": "Interface dédiée",
     "wifiLinkSpeed": "Débit du lien",
     "wifiLinkDown": "Link ↓",
@@ -32,7 +39,6 @@
     "wirelessCpEnabled": "CarPlay sans-fil",
     "airplayEnabled": "AirPlay",
     "mfi": "MFi",
-    "i2cBus": "Bus I2C",
     "mfiPowerGpio": "Broche d'alimentation",
     "mfiCertificate": "Certificat",
     "mfiIdentity": "Clé",
@@ -40,6 +46,7 @@
     "mfiFiles3": "Fichiers, 3.0 (P-256)",
     "mfiFiles2": "Fichiers, 2.0 (RSA)",
     "mfiChip": "Coprocesseur",
+    "mfiNoChip": "Aucun coprocesseur trouvé",
     "gps": "GPS",
     "autoSwitchOnReverse": "Automatique en marche arrière",
     "telemetry": "Télémétrie",
@@ -66,6 +73,8 @@
     "cycleSession": "Changer de session",
     "clusterLayout": "Disposition du compteur",
     "clusterView": "Vue du compteur",
+    "zoomIn": "Zoom avant carte",
+    "zoomOut": "Zoom arrière carte",
     "playPause": "Play/Pause",
     "play": "Play",
     "pause": "Pause",
@@ -202,6 +211,8 @@
     "displayBrightness": "Luminosité de l'écran",
     "displayBrightnessAuto": "Luminosité automatique",
     "darkMode": "Mode Sombre",
+    "reduceTransparency": "Réduire la transparence",
+    "reduceMotion": "Réduire les animations",
     "overlayMessages": "Messages en superposition",
     "phoneAppearance": "Apparence du Téléphone",
     "phoneAppearanceAuto": "Auto",
@@ -288,6 +299,18 @@
     "gpsRatingWeak": "faible",
     "gpsRatingPoor": "insuffisant",
     "gpsHwInfo": "Infos matériel",
+    "audioInfo": "Infos",
+    "audioCodec": "Codec",
+    "audioSampleRate": "Fréquence d'échantillonnage",
+    "audioBitDepth": "Profondeur de bits",
+    "audioBitDepthVariable": "Variable",
+    "audioChannels": "Canaux",
+    "audioStream": "Flux",
+    "audioBuffered": "Mis en tampon",
+    "audioRealtime": "Temps réel",
+    "audioBuffer": "Tampon",
+    "audioTarget": "Cible",
+    "audioLatency": "Latence de sortie",
     "gpsNoHwInfo": "Pas encore de données matériel",
     "gpsAntennaStatus": "Antenne",
     "gpsAntennaPower": "Alimentation antenne",
@@ -321,7 +344,8 @@
     "fm": "FM",
     "fmDeemphasis": "Désaccentuation",
     "fmDeemphasis50": "50 µs (Europe)",
-    "fmDeemphasis75": "75 µs (Amériques, Corée)"
+    "fmDeemphasis75": "75 µs (Amériques, Corée)",
+    "pairingEnabled": "Autoriser l'association"
   },
   "softwareUpdate": {
     "channelNightly": "Nightly",
@@ -345,7 +369,8 @@
     "installing": "Installation",
     "relaunching": "Redémarrage",
     "error": "Erreur",
-    "starting": "Démarrage…"
+    "starting": "Démarrage…",
+    "aborted": "Annulé par l'utilisateur"
   },
   "media": {
     "source": "Source",
@@ -358,6 +383,8 @@
     "noStations": "Aucune station, lancez la recherche dans Réglages > Général > DAB+",
     "hideStation": "Masquer la station",
     "showStation": "Afficher la station",
+    "nowPlaying": "À l’écoute",
+    "notPlaying": "Aucune lecture",
     "noArtwork": "Pas de pochette"
   },
   "camera": {
@@ -409,5 +436,12 @@
     "changeHighway": "Changement d'autoroute",
     "changeHighwayLeft": "Changement d'autoroute (à gauche)",
     "changeHighwayRight": "Changement d'autoroute (à droite)"
+  },
+  "interaction": {
+    "pairingTitle": "Demande d'association",
+    "pairingMessage": "{{name}} souhaite s'associer",
+    "pairingHint": "Associez uniquement si le téléphone affiche le même code",
+    "pair": "Associer",
+    "decline": "Refuser"
   }
 }

@@ -19,6 +19,7 @@ impl<O: Outside> Host<O> {
             channels: open.channels,
             latency_ms: open.latency_ms,
             realtime: open.realtime,
+            paced: open.paced,
             device: Some(open.device).filter(|d| !d.is_empty()),
             key,
             codec_data: if open.codec == audio::AudioCodec::AacRaw {
@@ -34,6 +35,9 @@ impl<O: Outside> Host<O> {
         };
         if self.visualizer_enabled {
             speaker.set_visualizer_enabled(true);
+        }
+        if self.muted {
+            speaker.set_volume(0.0, 0);
         }
         let speaker = Output::new(speaker);
 
@@ -62,6 +66,8 @@ impl<O: Outside> Host<O> {
                 active,
                 told_delay_ms: None,
                 smoothed_delay_ms: None,
+                activated: 0,
+                smoothed_ahead_ms: None,
                 _ears: ears,
             },
         );
@@ -96,7 +102,7 @@ impl<O: Outside> Host<O> {
     ) -> Option<O::Speaker> {
         let speaker = self.outside.create_speaker(cfg)?;
         if let Some(level) = level {
-            speaker.set_volume(level, 0);
+            speaker.set_volume(if self.muted { 0.0 } else { level }, 0);
         }
         if self.visualizer_enabled {
             speaker.set_visualizer_enabled(true);
@@ -163,6 +169,17 @@ impl<O: Outside> Host<O> {
         }
     }
 
+    pub(super) fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        for a in self.audio.borrow().values() {
+            let level = if muted { 0.0 } else { a.level.unwrap_or(1.0) };
+            a.speaker.get().set_volume(level, 0);
+        }
+        for (id, p) in &self.url_players {
+            p.set_muted(muted || self.url_muted.contains(id));
+        }
+    }
+
     pub(super) fn set_visualizer_enabled(&mut self, on: bool) {
         self.visualizer_enabled = on;
         self.spectrum.clear();
@@ -204,6 +221,57 @@ impl<O: Outside> Host<O> {
             a.told_delay_ms = Some(ms);
             self.wire.reply(REPLY_AUDIO_DELAY, *id, &ms.to_le_bytes());
         }
+    }
+
+    pub fn pump_audio_info(&self) {
+        let mut streams = self.audio.borrow_mut();
+        let heard = streams
+            .iter_mut()
+            .filter(|(_, a)| a.active.load(Ordering::Relaxed))
+            .max_by_key(|(_, a)| a.activated);
+        let info = heard.and_then(|(id, a)| {
+            let speaker = a.speaker.get();
+            let now = f64::from(speaker.ahead_ms()?);
+            let smoothed = a
+                .smoothed_ahead_ms
+                .map_or(now, |s| s + DELAY_WEIGHT * (now - s));
+            a.smoothed_ahead_ms = Some(smoothed);
+            let (rate, channels) = speaker
+                .decoded()
+                .unwrap_or((a.cfg.clock_rate, a.cfg.channels));
+            let info = audio::AudioInfo {
+                codec: a.cfg.codec,
+                realtime: a.cfg.realtime,
+                rate,
+                channels,
+                ahead_ms: smoothed.round() as u32,
+                target_ms: speaker.target_ms(),
+            };
+            Some((*id, info))
+        });
+        let mut told = self.told_info.borrow_mut();
+        let same = match (&*told, &info) {
+            (None, None) => true,
+            (Some((was_id, was)), Some((id, now))) => {
+                was_id == id
+                    && audio::AudioInfo {
+                        ahead_ms: was.ahead_ms,
+                        ..*now
+                    } == *was
+                    && was.ahead_ms.abs_diff(now.ahead_ms) < DELAY_STEP_MS
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        match &info {
+            Some((id, i)) => self
+                .wire
+                .reply(REPLY_AUDIO_INFO, *id, &audio::encode_audio_info(i)),
+            None => self.wire.reply(REPLY_AUDIO_INFO, 0, &[]),
+        }
+        *told = info;
     }
 
     pub fn pump_url_status(&self) {

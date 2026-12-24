@@ -122,6 +122,7 @@ fn radio(dab: &Dab, fm: &Fm, before: RadioBand) -> Radio {
     let fm_khz = fm.station.or(fm.last_station);
     Radio {
         available: dab.receiver.is_some(),
+        selected: dab.receiver.is_some() && (dab.active || fm.active),
         dab: RadioSource {
             stations: dab
                 .stations
@@ -171,9 +172,12 @@ pub async fn run(hub: Arc<Hub>, cp: CpHandle) {
     loop {
         let now = {
             let s = state.borrow_and_update();
-            (s.dab.clone(), s.fm.clone())
+            let same = seen
+                .as_ref()
+                .is_some_and(|(dab, fm)| *dab == s.dab && *fm == s.fm);
+            (!same).then(|| (s.dab.clone(), s.fm.clone()))
         };
-        if seen.as_ref() != Some(&now) {
+        if let Some(now) = now {
             let r = radio(&now.0, &now.1, on);
             on = r.band;
             cp.send(CpCmd::Radio(Box::new(r)));
@@ -252,6 +256,22 @@ mod tests {
         assert_eq!(r.title, "Dlf");
         assert_eq!(r.album, "DR Deutschland");
         assert!(!r.playing);
+        assert!(!r.selected, "a stopped radio is no source for the phone");
+    }
+
+    #[test]
+    fn the_radio_is_the_source_only_when_chosen_and_present() {
+        let chosen = Dab {
+            receiver: Some("stick".into()),
+            active: true,
+            ..Default::default()
+        };
+        assert!(radio(&chosen, &Fm::default(), RadioBand::Dab).selected);
+        let absent = Dab {
+            receiver: None,
+            ..chosen
+        };
+        assert!(!radio(&absent, &Fm::default(), RadioBand::Dab).selected);
     }
 
     #[test]

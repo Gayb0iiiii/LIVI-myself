@@ -56,6 +56,11 @@ nusb is dual-licensed under the **MIT OR Apache-2.0** license.
 
 https://github.com/kevinmehall/nusb
 
+### Inter
+
+The head unit bundles [Inter](https://github.com/rsms/inter) Regular and Bold by the Inter Project Authors.
+The [SIL Open Font License 1.1](native/crates/livi-ui/ui/fonts/Inter-OFL.txt) is included with the fonts.
+
 ### Roboto
 
 This application bundles the **Roboto** font.

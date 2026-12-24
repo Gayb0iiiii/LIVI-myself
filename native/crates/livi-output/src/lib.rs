@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,7 @@ use livi_screen_stream::ScreenSink;
 use livi_video::fanout::Fanout;
 use livi_video::nal::CpCodec;
 
+mod app;
 mod audio;
 pub mod feed;
 pub mod gst;
@@ -30,6 +31,8 @@ mod shown;
 mod spectrum;
 pub mod ui_plane;
 mod video;
+
+pub use app::main;
 
 use livi_output_proto::ops::*;
 use spectrum::Spectrum;
@@ -44,6 +47,9 @@ pub trait Speaker: Send + Sync + 'static {
     fn set_visualizer_enabled(&self, on: bool);
     fn take_visualizer(&self) -> Option<(Vec<u8>, u32)>;
     fn output_delay_ms(&self) -> Option<u32>;
+    fn ahead_ms(&self) -> Option<u32>;
+    fn target_ms(&self) -> Option<u32>;
+    fn decoded(&self) -> Option<(u32, u8)>;
 }
 
 pub struct AudioConfig {
@@ -52,7 +58,8 @@ pub struct AudioConfig {
     pub clock_rate: u32,
     pub channels: u8,
     pub latency_ms: u32,
-    pub realtime: bool,
+    pub realtime: Option<bool>,
+    pub paced: bool,
     pub device: Option<String>,
     pub key: [u8; 32],
     pub codec_data: Vec<u8>,
@@ -259,6 +266,8 @@ struct AudioStream<S, E> {
     active: Arc<AtomicBool>,
     told_delay_ms: Option<u32>,
     smoothed_delay_ms: Option<f64>,
+    activated: u64,
+    smoothed_ahead_ms: Option<f64>,
     _ears: Option<E>,
 }
 
@@ -365,12 +374,17 @@ pub struct Host<O: Outside> {
     uplinks: HashMap<u32, O::Uplink>,
     taps: HashMap<u32, O::Tap>,
     url_players: HashMap<u32, O::UrlPlayer>,
+    /// Players core muted itself, they stay muted when the master mute lifts.
+    url_muted: HashSet<u32>,
+    muted: bool,
     cameras: HashMap<u32, O::Camera>,
     cameras_watched: bool,
     feed_fans: FeedFans,
     feed_wanted: FeedWanted,
     feed_routes: FeedRoutes,
     helper_feed: Option<O::FeedEars>,
+    activations: u64,
+    told_info: RefCell<Option<(u32, livi_output_proto::audio::AudioInfo)>>,
     visualizer_enabled: bool,
     spectrum: Spectrum,
     wire: Arc<dyn Wire>,
@@ -387,6 +401,8 @@ impl<O: Outside> Host<O> {
             uplinks: HashMap::new(),
             taps: HashMap::new(),
             url_players: HashMap::new(),
+            url_muted: HashSet::new(),
+            muted: false,
             cameras: HashMap::new(),
             cameras_watched: false,
             feed_fans: Rc::new(RefCell::new(HashMap::new())),
@@ -394,18 +410,25 @@ impl<O: Outside> Host<O> {
             feed_routes: Rc::new(RefCell::new(HashMap::new())),
             helper_feed: None,
             visualizer_enabled: false,
+            activations: 0,
+            told_info: RefCell::new(None),
             spectrum: Spectrum::new(),
             wire,
         }
     }
 
     pub fn feed(&mut self, chunk: &[u8]) -> Result<(), TooLarge> {
-        self.framer.push(chunk);
-        while let Some(m) = self.framer.next_message() {
-            let m = m?;
-            self.dispatch(m.op, m.id, &m.rest);
-        }
-        Ok(())
+        let mut framer = std::mem::take(&mut self.framer);
+        framer.push(chunk);
+        let fed = loop {
+            match framer.next_ref() {
+                None => break Ok(()),
+                Some(Err(e)) => break Err(e),
+                Some(Ok(m)) => self.dispatch(m.op, m.id, m.rest),
+            }
+        };
+        self.framer = framer;
+        fed
     }
 
     fn dispatch(&mut self, op: u8, id: u32, rest: &[u8]) {
@@ -440,8 +463,15 @@ impl<O: Outside> Host<O> {
                 }
             }
             OP_PLAY_MUTE => {
-                if let (Some(p), Some(b)) = (self.url_players.get(&id), rest.first()) {
-                    p.set_muted(b & 1 != 0);
+                if let Some(b) = rest.first() {
+                    if b & 1 != 0 {
+                        self.url_muted.insert(id);
+                    } else {
+                        self.url_muted.remove(&id);
+                    }
+                    if let Some(p) = self.url_players.get(&id) {
+                        p.set_muted(self.muted || b & 1 != 0);
+                    }
                 }
             }
             OP_GAMMA => self.set_gamma(id, rest),
@@ -462,10 +492,13 @@ impl<O: Outside> Host<O> {
                         0
                     };
                     a.level = Some(level);
-                    a.speaker.get().set_volume(level, ms);
+                    a.speaker
+                        .get()
+                        .set_volume(if self.muted { 0.0 } else { level }, ms);
                 }
             }
             OP_AUDIO_OUTPUT => self.set_audio_output(rest),
+            OP_AUDIO_MUTE => self.set_muted(rest.first().is_some_and(|b| b & 1 != 0)),
             OP_AUDIO_STOP => {
                 self.audio.borrow_mut().remove(&id);
             }
@@ -485,9 +518,13 @@ impl<O: Outside> Host<O> {
                 }
             }
             OP_AUDIO_ACTIVE => {
-                if let Some(a) = self.audio.borrow().get(&id) {
-                    a.active
-                        .store(rest.first().is_some_and(|b| b & 1 != 0), Ordering::Relaxed);
+                let on = rest.first().is_some_and(|b| b & 1 != 0);
+                if let Some(a) = self.audio.borrow_mut().get_mut(&id) {
+                    if on && !a.active.swap(true, Ordering::Relaxed) {
+                        self.activations += 1;
+                        a.activated = self.activations;
+                    }
+                    a.active.store(on, Ordering::Relaxed);
                 }
             }
             OP_VISUALIZER => self.set_visualizer_enabled(rest.first().is_some_and(|b| b & 1 != 0)),

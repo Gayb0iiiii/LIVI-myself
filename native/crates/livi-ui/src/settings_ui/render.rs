@@ -129,6 +129,7 @@ pub(super) fn row_data(r: &Row, focus_at: i32) -> RowData {
 pub(super) fn custom_name(page: CustomPage) -> &'static str {
     match page {
         CustomPage::About => "About",
+        CustomPage::AudioInfo => "Audio info",
         CustomPage::CarReadings => "Car readings",
         CustomPage::ColorCalibration => "Color calibration",
         CustomPage::ContrastGammaCalibration => "Contrast / Gamma",
@@ -144,6 +145,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
         CustomPage::PowerOff => "Power off",
         CustomPage::Restart => "Restart",
         CustomPage::SoftwareUpdate => "Software update",
+        CustomPage::SystemStatistics => "System statistics",
         CustomPage::Touch(_) => "Touch",
         CustomPage::WifiLinkInfo => "Wi-Fi link",
     }
@@ -176,32 +178,17 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
         Some(b) => Screen::List {
             title: b.title(&c.strings),
             rows: b.rows(&c.strings),
-            dialog: None,
         },
         None => screen,
     };
     s.set_can_back(!c.stack.is_empty() || c.browser.is_some());
-    let open = sessions_open(state);
-    if !open || c.baseline.is_none() {
-        c.baseline = Some(state["config"].clone());
-    }
-    let waiting = c
-        .baseline
-        .as_ref()
-        .is_some_and(|b| pending(&state["config"], b));
-    s.set_show_apply(open && waiting);
+    s.set_show_apply(state["system"]["applyPending"].as_bool().unwrap_or(false));
     s.set_apply_text(c.strings.t("settings.apply", "Apply").into());
     s.set_hue_label(c.strings.t("settings.colorHue", "Hue").into());
     s.set_saturation_label(c.strings.t("settings.colorSaturation", "Saturation").into());
     s.set_lightness_label(c.strings.t("settings.colorLightness", "Lightness").into());
-    s.set_dialog_open(false);
     match screen {
-        Screen::List {
-            title,
-            rows,
-            dialog,
-        } => {
-            show_dialog(c, s, dialog);
+        Screen::List { title, rows } => {
             s.set_title(title.into());
             let mut focus_rows = Vec::new();
             let data: Vec<RowData> = rows
@@ -218,29 +205,27 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
                     row_data(r, at)
                 })
                 .collect();
-            s.set_focus_rows(ModelRc::from(Rc::new(VecModel::from(focus_rows))));
+            if let Some(fresh) = refill(&s.get_focus_rows(), focus_rows) {
+                s.set_focus_rows(fresh);
+            }
             if let Some(fresh) = refill(&s.get_rows(), data) {
                 s.set_rows(fresh);
             }
             c.rows = rows;
             s.set_kind(ScreenKind::List);
         }
-        Screen::Select {
-            title,
-            options,
-            read_only,
-        } => {
+        Screen::Select { title, options } => {
             s.set_title(title.into());
-            s.set_read_only(read_only);
-            s.set_picks(ModelRc::from(Rc::new(VecModel::from(
-                options
-                    .into_iter()
-                    .map(|p| PickData {
-                        label: p.label.into(),
-                        selected: p.selected,
-                    })
-                    .collect::<Vec<_>>(),
-            ))));
+            let picks = options
+                .into_iter()
+                .map(|p| PickData {
+                    label: p.label.into(),
+                    selected: p.selected,
+                })
+                .collect();
+            if let Some(fresh) = refill(&s.get_picks(), picks) {
+                s.set_picks(fresh);
+            }
             s.set_kind(ScreenKind::Select);
         }
         Screen::Number {

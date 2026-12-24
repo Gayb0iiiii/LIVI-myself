@@ -247,6 +247,10 @@ impl Rig {
     }
 
     async fn with_capture(capture: bool) -> Self {
+        Self::build(capture, true).await
+    }
+
+    async fn build(capture: bool, video_playback: bool) -> Self {
         let dir = TempDir::new();
         let identity = load_or_create(&dir.0.join("identity.json"));
         let pairings = Pairings::new(dir.0.join("pairings.json"));
@@ -256,6 +260,7 @@ impl Rig {
         let helper_lines = crate::helper_sock::tests::serve(&helper_path, |_| None);
         let mut info = crate::info::tests::sample();
         info.hevc = false;
+        info.video_playback = video_playback;
         let (_tx, config) = watch::channel(StackConfig {
             info,
             audio_device: "out".into(),
@@ -872,6 +877,21 @@ async fn leaving_park_hides_the_picture_and_the_sound_plays_on() {
 }
 
 #[tokio::test]
+async fn without_a_url_player_the_video_stays_with_the_phone() {
+    let mut rig = Rig::build(false, false).await;
+    let secret = rig.secret;
+    rig.phone.verify(&secret, b"phone-1").await;
+    let offered = Value::Array(vec![Value::String(video_playback::FEATURE.into())]);
+    let session = dict([("timingPort", Value::Int(9)), ("features", offered)]);
+    let resp = rig.phone.plist("SETUP", "/s", &session).await;
+    let enabled = resp
+        .get("enabledFeatures")
+        .and_then(Value::as_array)
+        .unwrap();
+    assert!(!enabled.contains(&Value::String(video_playback::FEATURE.into())));
+}
+
+#[tokio::test]
 async fn the_video_playback_trial_claims_the_feature_and_keeps_payloads() {
     let mut rig = Rig::with_capture(true).await;
     let secret = rig.secret;
@@ -1170,7 +1190,7 @@ async fn vehicle_state_is_claimed_described_and_answered_on_its_own_stream() {
 }
 
 #[tokio::test]
-async fn vehicle_state_is_always_described_and_enabled_only_when_offered() {
+async fn vehicle_state_is_described_and_enabled_only_when_offered() {
     for (offered, on) in [("hevc", false), (vehicle_state::FEATURE, true)] {
         let mut rig = Rig::new().await;
         let secret = rig.secret;
@@ -1190,8 +1210,8 @@ async fn vehicle_state_is_always_described_and_enabled_only_when_offered() {
             .phone
             .plist("GET", "/info", &Value::Dict(Vec::new()))
             .await;
-        assert!(info.get("vehicleStateProtocolInfo").is_some());
-        assert!(info.get("displayPanels").is_some());
+        assert_eq!(info.get("vehicleStateProtocolInfo").is_some(), on);
+        assert_eq!(info.get("displayPanels").is_some(), on);
     }
 }
 
@@ -1407,6 +1427,7 @@ async fn a_verified_session_streams_and_takes_input() {
     }
     rig.cmds.send(StackCmd::LimitedUi(true)).unwrap();
     rig.cmds.send(StackCmd::Siri).unwrap();
+    rig.cmds.send(StackCmd::MapZoom { zoom_in: true }).unwrap();
     rig.cmds
         .send(StackCmd::Media(hid::media_button::NEXT))
         .unwrap();

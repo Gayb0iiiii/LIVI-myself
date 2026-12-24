@@ -34,6 +34,16 @@ pub fn schema() -> Node {
             Node::checkbox(Label::new("settings.darkMode", "Dark Mode"), "darkMode")
                 .icon("darkMode"),
             Node::checkbox(
+                Label::new("settings.reduceTransparency", "Reduce Transparency"),
+                "reduceTransparency",
+            )
+            .icon("reduceTransparency"),
+            Node::checkbox(
+                Label::new("settings.reduceMotion", "Reduce Motion"),
+                "reduceMotion",
+            )
+            .icon("reduceMotion"),
+            Node::checkbox(
                 Label::new("settings.overlayMessages", "Overlay Messages"),
                 "overlayMessages",
             )

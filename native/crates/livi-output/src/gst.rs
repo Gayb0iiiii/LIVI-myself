@@ -11,10 +11,10 @@ use livi_screen_stream::ScreenSink;
 use crate::{AudioConfig, MediaSink, Outside, Speaker, TapConfig, UplinkConfig, VideoCodec};
 
 #[cfg_attr(in_process, path = "gst/in_process.rs")]
-#[cfg_attr(target_os = "macos", path = "gst/mac.rs")]
-#[cfg_attr(not(any(target_os = "macos", in_process)), path = "gst/linux.rs")]
+#[cfg_attr(ui_video, path = "gst/ui.rs")]
+#[cfg_attr(not(any(ui_video, in_process)), path = "gst/linux.rs")]
 mod platform;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(ui_video))]
 mod players;
 
 pub struct Tap(#[allow(dead_code)] SocketTap);
@@ -48,6 +48,18 @@ impl Speaker for AudioPipelinePlayer {
 
     fn output_delay_ms(&self) -> Option<u32> {
         AudioPipelinePlayer::output_delay(self).and_then(|d| u32::try_from(d.as_millis()).ok())
+    }
+
+    fn ahead_ms(&self) -> Option<u32> {
+        AudioPipelinePlayer::ahead(self).and_then(|d| u32::try_from(d.as_millis()).ok())
+    }
+
+    fn target_ms(&self) -> Option<u32> {
+        AudioPipelinePlayer::target_ms(self)
+    }
+
+    fn decoded(&self) -> Option<(u32, u8)> {
+        AudioPipelinePlayer::decoded(self)
     }
 }
 
@@ -130,7 +142,8 @@ impl Outside for Gst {
             clock_rate: cfg.clock_rate,
             channels: cfg.channels,
             latency_ms: cfg.latency_ms,
-            realtime: cfg.realtime,
+            realtime: cfg.realtime == Some(true),
+            paced: cfg.paced,
             device: cfg.device.clone(),
             label: format!("{:?}", cfg.codec),
             codec_data: cfg.codec_data.clone(),
@@ -169,8 +182,10 @@ impl Outside for Gst {
 
 pub fn probe() -> Probe {
     livi_video_player::ensure_init();
-    Probe::of(|codec| {
+    let mut probe = Probe::of(|codec| {
         let (hw, sw) = livi_video_player::probe(codec);
         Decoders { hw, sw }
-    })
+    });
+    probe.url = livi_video_player::plays_urls();
+    probe
 }

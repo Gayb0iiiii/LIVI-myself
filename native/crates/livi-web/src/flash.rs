@@ -4,16 +4,71 @@
 
 use std::fs;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use livi_base::checksum::crc32;
+use livi_base::run::LED_DIR;
 
 use crate::http::{S_200, S_400, S_500, T_JSON, err_json, js, ok_json};
-use crate::{Flash, MtdSlot, WebCaps};
+use crate::{Flash, HandOver, MtdSlot, WebCaps};
+
+const HAND_BACK_AFTER: Duration = Duration::from_secs(180);
+
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
+static FLASHING: AtomicBool = AtomicBool::new(false);
+static REBOOTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_over(f: &Flash) -> (&'static str, &'static str, Vec<u8>) {
+    let Some(hand) = f.hand_over else {
+        return (S_200, T_JSON, ok_json("nothing to free"));
+    };
+    if let Err(e) = (hand.take)() {
+        return (S_500, T_JSON, err_json(&e));
+    }
+    let taken = TAKEN.fetch_add(1, Ordering::SeqCst) + 1;
+    thread::spawn(move || {
+        thread::sleep(HAND_BACK_AFTER);
+        if TAKEN.load(Ordering::SeqCst) == taken {
+            give_back(hand);
+        }
+    });
+    (S_200, T_JSON, ok_json("freed for the upload"))
+}
+
+pub(crate) fn hand_back(f: &Flash) -> (&'static str, &'static str, Vec<u8>) {
+    if let Some(hand) = f.hand_over {
+        give_back(hand);
+    }
+    (S_200, T_JSON, ok_json("given back"))
+}
+
+fn give_back(hand: HandOver) {
+    if FLASHING.load(Ordering::SeqCst) || REBOOTING.load(Ordering::SeqCst) {
+        return;
+    }
+    TAKEN.fetch_add(1, Ordering::SeqCst);
+    (hand.give_back)();
+}
 
 pub(crate) fn flash_dispatch(
+    c: &WebCaps,
+    body: Option<&[u8]>,
+    clen: u64,
+) -> (&'static str, &'static str, Vec<u8>) {
+    FLASHING.store(true, Ordering::SeqCst);
+    let out = flash_body(c, body, clen);
+    FLASHING.store(false, Ordering::SeqCst);
+    if let Some(hand) = c.flash.hand_over {
+        give_back(hand);
+    }
+    out
+}
+
+fn flash_body(
     c: &WebCaps,
     body: Option<&[u8]>,
     clen: u64,
@@ -21,14 +76,27 @@ pub(crate) fn flash_dispatch(
     let Some(data) = body else {
         return (S_400, T_JSON, err_json("empty body"));
     };
-    if data.starts_with(livi_base::lfwb::MAGIC) {
-        return flash_bundle(&c.flash, body, clen);
+    if !data.starts_with(livi_base::lfwb::MAGIC) {
+        return (
+            S_400,
+            T_JSON,
+            err_json("not a LIVI firmware bundle (.lfwb)"),
+        );
     }
-    (
-        S_400,
-        T_JSON,
-        err_json("not a LIVI Link firmware bundle (.lfwb)"),
-    )
+    // Bundles from before the target trailer carry none and are taken as they are.
+    if let Some(built) = livi_base::lfwb::target(data)
+        && built != c.target
+    {
+        return (
+            S_400,
+            T_JSON,
+            err_json(&format!(
+                "the bundle is for {built}, this is {}, nothing written",
+                c.target
+            )),
+        );
+    }
+    flash_bundle(&c.flash, body, clen)
 }
 
 pub(crate) fn flash_bundle(
@@ -115,6 +183,7 @@ pub(crate) fn flash_bundle(
     led_flash_running();
 
     let mut wrote_any = false;
+    let mut fed: Option<Fed> = None;
     let mut report: Vec<String> = Vec::new();
     for (&(_, slice), (slot, staged)) in images.iter().zip(&staged) {
         let node = slot.node.as_str();
@@ -130,6 +199,7 @@ pub(crate) fn flash_bundle(
             continue;
         }
 
+        fed.get_or_insert_with(Fed::start);
         if let Some(before) = slot.before_write
             && let Err(e) = before()
         {
@@ -172,7 +242,7 @@ pub(crate) fn flash_bundle(
     write_progress("bundle", data.len(), data.len(), "done");
     if wrote_any {
         led_flash_done();
-        reboot_after(Duration::from_millis(500));
+        reboot_after(Duration::from_millis(500), fed.and_then(Fed::into_reboot));
         (
             S_200,
             T_JSON,
@@ -194,8 +264,6 @@ pub(crate) fn post_write_check(f: &Flash) -> Result<(), String> {
         }
     }
 }
-
-pub(crate) const LED_DIR: &str = "/tmp/livi/led";
 
 pub(crate) fn led_flash_set(state: Option<&str>) {
     let _ = fs::create_dir_all(LED_DIR);
@@ -231,10 +299,22 @@ pub(crate) fn raw_mtd(node: &str) -> String {
 }
 
 pub(crate) fn flash_matches(path: &str, expected: &[u8]) -> std::io::Result<bool> {
+    Ok(first_difference(path, expected)?.is_none())
+}
+
+fn first_difference(path: &str, expected: &[u8]) -> std::io::Result<Option<usize>> {
     let mut f = fs::File::open(path)?;
-    let mut buf = vec![0u8; expected.len()];
-    f.read_exact(&mut buf)?;
-    Ok(crc32(&buf) == crc32(expected))
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut at = 0;
+    for want in expected.chunks(buf.len()) {
+        let got = &mut buf[..want.len()];
+        f.read_exact(got)?;
+        if let Some(i) = got.iter().zip(want).position(|(a, b)| a != b) {
+            return Ok(Some(at + i));
+        }
+        at += want.len();
+    }
+    Ok(None)
 }
 
 pub(crate) fn write_chunked(path: &str, data: &[u8], node: &str) -> std::io::Result<()> {
@@ -286,42 +366,101 @@ pub(crate) fn flash_status_json() -> String {
 }
 
 pub(crate) fn verify_flash(path: &str, expected: &[u8]) -> std::io::Result<()> {
-    let mut f = fs::OpenOptions::new().read(true).open(path)?;
-    let mut got = vec![0u8; expected.len()];
-    f.read_exact(&mut got)?;
-    if got == expected {
-        Ok(())
-    } else {
-        let mut diff_at = 0;
-        for (i, (a, b)) in got.iter().zip(expected.iter()).enumerate() {
-            if a != b {
-                diff_at = i;
-                break;
-            }
-        }
-        Err(std::io::Error::new(
+    match first_difference(path, expected)? {
+        None => Ok(()),
+        Some(diff_at) => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("read-back mismatch at byte {diff_at}"),
-        ))
+        )),
     }
 }
 
-pub(crate) fn reboot_soon() -> (&'static str, &'static str, Vec<u8>) {
-    reboot_after(Duration::from_millis(500));
+pub(crate) fn reboot_soon(f: &Flash) -> (&'static str, &'static str, Vec<u8>) {
+    let delay = match f.hand_over {
+        Some(hand) => {
+            let _ = (hand.take)();
+            Duration::from_millis(1500)
+        }
+        None => Duration::from_millis(500),
+    };
+    reboot_after(delay, None);
     (S_200, T_JSON, ok_json("rebooting"))
 }
 
-pub(crate) fn reboot_after(delay: Duration) {
+fn arm_watchdog() -> Option<fs::File> {
+    const WDIOC_SETTIMEOUT: u32 = 0xc004_5706;
+    const TIMEOUT_S: libc::c_int = 10;
+    let dog = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/watchdog")
+        .ok()?;
+    let mut secs = TIMEOUT_S;
+    // SAFETY: the ioctl reads and writes one int, secs outlives the call.
+    unsafe { libc::ioctl(dog.as_raw_fd(), WDIOC_SETTIMEOUT as _, &mut secs) };
+    Some(dog)
+}
+
+/// Fed from its own thread while a flash writes: the process runs from the rootfs it overwrites
+/// and can die on any page it reads back, the unfed watchdog then resets the board.
+struct Fed {
+    dog: Option<Arc<fs::File>>,
+    stop: Arc<AtomicBool>,
+    feeder: Option<thread::JoinHandle<()>>,
+}
+
+impl Fed {
+    fn start() -> Self {
+        let dog = arm_watchdog().map(Arc::new);
+        let stop = Arc::new(AtomicBool::new(false));
+        let feeder = dog.clone().map(|dog| {
+            let stop = stop.clone();
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = (&*dog).write_all(b"k");
+                    thread::sleep(Duration::from_secs(2));
+                }
+            })
+        });
+        Self { dog, stop, feeder }
+    }
+
+    fn unfed(&mut self) -> Option<fs::File> {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(feeder) = self.feeder.take() {
+            let _ = feeder.join();
+        }
+        self.dog.take().and_then(|dog| Arc::try_unwrap(dog).ok())
+    }
+
+    fn into_reboot(mut self) -> Option<fs::File> {
+        self.unfed()
+    }
+}
+
+impl Drop for Fed {
+    fn drop(&mut self) {
+        // A flash that ends without a reboot leaves the board running: the magic close stops it.
+        if let Some(mut dog) = self.unfed() {
+            let _ = dog.write_all(b"V");
+        }
+    }
+}
+
+pub(crate) fn reboot_after(delay: Duration, dog: Option<fs::File>) {
+    REBOOTING.store(true, Ordering::SeqCst);
     thread::spawn(move || {
+        let dog = dog.or_else(arm_watchdog);
         thread::sleep(delay);
         // SAFETY: sync has no preconditions.
         unsafe {
             libc::sync();
         }
-        let _ = Command::new("/sbin/reboot").arg("-f").status();
         // SAFETY: reboot takes a plain command value and touches no memory of ours.
         unsafe {
             libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
         }
+        let _ = Command::new("/sbin/reboot").arg("-f").status();
+        // Kept open: depending on the driver, closing stops the watchdog.
+        std::mem::forget(dog);
     });
 }

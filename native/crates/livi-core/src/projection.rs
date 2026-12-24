@@ -15,6 +15,7 @@ use livi_aa_stack::commands::{Command, TouchAction, TouchItem};
 use livi_aa_stack::driver::SessionCmd;
 use livi_aa_stack::manager::{AaCmd, AaEvent, AaHandle, SessionId as AaId};
 use livi_aa_stack::media::AudioKind as AaKind;
+use livi_core_proto::apply;
 use livi_core_proto::config::{Config, KeyBindings};
 use livi_core_proto::helper_events::{HelperKind, NowPlayingPatch};
 use livi_core_proto::ids::Ids;
@@ -48,6 +49,16 @@ use theme_catalog::ThemeId;
 
 pub use ap::ApEvent;
 
+static FOREGROUND: std::sync::OnceLock<broadcast::Sender<()>> = std::sync::OnceLock::new();
+
+fn foreground() -> &'static broadcast::Sender<()> {
+    FOREGROUND.get_or_init(|| broadcast::channel(1).0)
+}
+
+pub fn foregrounded() {
+    let _ = foreground().send(());
+}
+
 mod aa;
 pub mod airplay;
 pub mod android_auto;
@@ -64,6 +75,7 @@ mod players;
 mod screens;
 mod sessions;
 mod state;
+#[cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
 pub mod theme_catalog;
 
 const RAMP_DOWN_MS: u32 = 500;
@@ -220,6 +232,8 @@ enum Key {
     CycleSession,
     ClusterLayout,
     ClusterContent,
+    ZoomIn,
+    ZoomOut,
     PlayPause,
     Play,
     Pause,
@@ -245,6 +259,8 @@ impl Key {
                 | Key::AcceptPhone
                 | Key::RejectPhone
                 | Key::VoiceAssistant
+                | Key::ZoomIn
+                | Key::ZoomOut
         )
     }
 
@@ -260,51 +276,71 @@ impl Key {
     }
 }
 
-fn bound(b: &KeyBindings, code: &str) -> Option<Key> {
+fn keys(b: &KeyBindings) -> [(&'static str, &String, Key); 39] {
     use telephony_button as t;
-    let table = [
-        (&b.up, Key::Up),
-        (&b.down, Key::Down),
-        (&b.left, Key::Left),
-        (&b.right, Key::Right),
-        (&b.select_up, Key::SelectUp),
-        (&b.select_down, Key::SelectDown),
-        (&b.back, Key::Back),
-        (&b.knob_left, Key::KnobLeft),
-        (&b.knob_right, Key::KnobRight),
-        (&b.knob_up, Key::KnobUp),
-        (&b.knob_down, Key::KnobDown),
-        (&b.home, Key::Home),
-        (&b.cycle_session, Key::CycleSession),
-        (&b.cluster_layout, Key::ClusterLayout),
-        (&b.cluster_content, Key::ClusterContent),
-        (&b.play_pause, Key::PlayPause),
-        (&b.play, Key::Play),
-        (&b.pause, Key::Pause),
-        (&b.next, Key::Next),
-        (&b.prev, Key::Prev),
-        (&b.accept_phone, Key::AcceptPhone),
-        (&b.reject_phone, Key::RejectPhone),
-        (&b.phone_key0, Key::Phone(t::KEY0)),
-        (&b.phone_key1, Key::Phone(t::KEY0 + 1)),
-        (&b.phone_key2, Key::Phone(t::KEY0 + 2)),
-        (&b.phone_key3, Key::Phone(t::KEY0 + 3)),
-        (&b.phone_key4, Key::Phone(t::KEY0 + 4)),
-        (&b.phone_key5, Key::Phone(t::KEY0 + 5)),
-        (&b.phone_key6, Key::Phone(t::KEY0 + 6)),
-        (&b.phone_key7, Key::Phone(t::KEY0 + 7)),
-        (&b.phone_key8, Key::Phone(t::KEY0 + 8)),
-        (&b.phone_key9, Key::Phone(t::KEY0 + 9)),
-        (&b.phone_key_star, Key::Phone(t::STAR)),
-        (&b.phone_key_hash, Key::Phone(t::POUND)),
-        (&b.phone_key_hook_switch, Key::Phone(t::HOOK_SWITCH)),
-        (&b.voice_assistant, Key::VoiceAssistant),
-        (&b.voice_assistant_release, Key::VoiceAssistantRelease),
-    ];
-    table
+    [
+        ("up", &b.up, Key::Up),
+        ("down", &b.down, Key::Down),
+        ("left", &b.left, Key::Left),
+        ("right", &b.right, Key::Right),
+        ("selectUp", &b.select_up, Key::SelectUp),
+        ("selectDown", &b.select_down, Key::SelectDown),
+        ("back", &b.back, Key::Back),
+        ("knobLeft", &b.knob_left, Key::KnobLeft),
+        ("knobRight", &b.knob_right, Key::KnobRight),
+        ("knobUp", &b.knob_up, Key::KnobUp),
+        ("knobDown", &b.knob_down, Key::KnobDown),
+        ("home", &b.home, Key::Home),
+        ("cycleSession", &b.cycle_session, Key::CycleSession),
+        ("clusterLayout", &b.cluster_layout, Key::ClusterLayout),
+        ("clusterContent", &b.cluster_content, Key::ClusterContent),
+        ("zoomIn", &b.zoom_in, Key::ZoomIn),
+        ("zoomOut", &b.zoom_out, Key::ZoomOut),
+        ("playPause", &b.play_pause, Key::PlayPause),
+        ("play", &b.play, Key::Play),
+        ("pause", &b.pause, Key::Pause),
+        ("next", &b.next, Key::Next),
+        ("prev", &b.prev, Key::Prev),
+        ("acceptPhone", &b.accept_phone, Key::AcceptPhone),
+        ("rejectPhone", &b.reject_phone, Key::RejectPhone),
+        ("phoneKey0", &b.phone_key0, Key::Phone(t::KEY0)),
+        ("phoneKey1", &b.phone_key1, Key::Phone(t::KEY0 + 1)),
+        ("phoneKey2", &b.phone_key2, Key::Phone(t::KEY0 + 2)),
+        ("phoneKey3", &b.phone_key3, Key::Phone(t::KEY0 + 3)),
+        ("phoneKey4", &b.phone_key4, Key::Phone(t::KEY0 + 4)),
+        ("phoneKey5", &b.phone_key5, Key::Phone(t::KEY0 + 5)),
+        ("phoneKey6", &b.phone_key6, Key::Phone(t::KEY0 + 6)),
+        ("phoneKey7", &b.phone_key7, Key::Phone(t::KEY0 + 7)),
+        ("phoneKey8", &b.phone_key8, Key::Phone(t::KEY0 + 8)),
+        ("phoneKey9", &b.phone_key9, Key::Phone(t::KEY0 + 9)),
+        ("phoneKeyStar", &b.phone_key_star, Key::Phone(t::STAR)),
+        ("phoneKeyHash", &b.phone_key_hash, Key::Phone(t::POUND)),
+        (
+            "phoneKeyHookSwitch",
+            &b.phone_key_hook_switch,
+            Key::Phone(t::HOOK_SWITCH),
+        ),
+        ("voiceAssistant", &b.voice_assistant, Key::VoiceAssistant),
+        (
+            "voiceAssistantRelease",
+            &b.voice_assistant_release,
+            Key::VoiceAssistantRelease,
+        ),
+    ]
+}
+
+fn bound(b: &KeyBindings, code: &str) -> Option<Key> {
+    keys(b)
         .into_iter()
-        .find(|(c, _)| !c.is_empty() && c.as_str() == code)
-        .map(|(_, key)| key)
+        .find(|(_, c, _)| !c.is_empty() && c.as_str() == code)
+        .map(|(_, _, key)| key)
+}
+
+fn named(b: &KeyBindings, binding: &str) -> Option<Key> {
+    keys(b)
+        .into_iter()
+        .find(|(name, _, _)| *name == binding)
+        .map(|(_, _, key)| key)
 }
 
 fn reversing(telemetry: &Map<String, Value>) -> Option<bool> {
@@ -366,6 +402,8 @@ pub struct Drivers {
     pub telemetry: mpsc::UnboundedSender<Value>,
     pub settings: mpsc::UnboundedSender<Value>,
     pub themes: PathBuf,
+    pub mfi_chip: PathBuf,
+    pub ui_keys: broadcast::Sender<String>,
 }
 
 pub struct Projection {
@@ -405,6 +443,8 @@ pub struct Projection {
     apply_due: Option<tokio::time::Instant>,
     cluster: Cluster,
     themes: PathBuf,
+    mfi_chip: PathBuf,
+    ui_keys: broadcast::Sender<String>,
     theme_asked: String,
     theme_ready: (mpsc::UnboundedSender<Theme>, mpsc::UnboundedReceiver<Theme>),
     radio: Option<mpsc::UnboundedSender<crate::radio::RadioAsk>>,
@@ -431,6 +471,7 @@ pub enum UiCommand {
     ForgetDevice(String),
     CameraFound(bool),
     OpenApp(String),
+    PressKey(String),
 }
 
 fn kept_cluster(cfg: &Config, theme: Theme) -> Cluster {
@@ -454,6 +495,7 @@ pub struct UiAsks {
     pub input_from_compositor: mpsc::UnboundedSender<Input>,
     pub commands_back: mpsc::UnboundedSender<UiCommand>,
     pub ap_ready: watch::Receiver<bool>,
+    pub ui_keys: broadcast::Sender<String>,
 }
 
 pub struct UiSenders {
@@ -468,6 +510,7 @@ pub struct UiSenders {
     pub activity: watch::Receiver<Activity>,
     pub radio: mpsc::UnboundedSender<crate::radio::RadioAsk>,
     pub ap_ready: watch::Sender<bool>,
+    pub ui_keys: broadcast::Sender<String>,
 }
 
 pub struct DongleAsks {
@@ -488,6 +531,7 @@ pub fn ui_channels(wants: PerScreen<Front>) -> (UiSenders, UiAsks, DongleAsks, U
     let (activity_tx, activity_rx) = watch::channel(Activity::default());
     let (radio_tx, radio_rx) = mpsc::unbounded_channel();
     let (ap_ready_tx, ap_ready_rx) = watch::channel(true);
+    let ui_keys = broadcast::channel(8).0;
     let feed = spectrum::Feed::new();
     (
         UiSenders {
@@ -502,6 +546,7 @@ pub fn ui_channels(wants: PerScreen<Front>) -> (UiSenders, UiAsks, DongleAsks, U
             activity: activity_rx,
             radio: radio_tx.clone(),
             ap_ready: ap_ready_tx,
+            ui_keys: ui_keys.clone(),
         },
         UiAsks {
             wants: wants_rx,
@@ -515,6 +560,7 @@ pub fn ui_channels(wants: PerScreen<Front>) -> (UiSenders, UiAsks, DongleAsks, U
             input_from_compositor: input_tx,
             commands_back: commands_tx,
             ap_ready: ap_ready_rx,
+            ui_keys,
         },
         DongleAsks {
             radios: dongle_rx,
@@ -543,6 +589,8 @@ impl Projection {
             telemetry,
             settings,
             themes,
+            mfi_chip,
+            ui_keys,
         } = drivers;
         let cp_telemetry = CpTelemetry::new(devices.helper.clone());
         let cfg = hub.config();
@@ -588,6 +636,8 @@ impl Projection {
             apply_due: None,
             cluster,
             themes,
+            mfi_chip,
+            ui_keys,
             theme_asked: String::new(),
             theme_ready: mpsc::unbounded_channel(),
             radio: None,
@@ -618,6 +668,7 @@ impl Projection {
         let mut created = Some(self.plane.player_created());
         let mut host = Some(self.plane.host_events());
         let mut cluster_created = Some(self.clusters.player_created());
+        let mut foreground = foreground().subscribe();
         let mut back = self
             .phone_back
             .take()
@@ -691,6 +742,7 @@ impl Projection {
                     UiCommand::ForgetDevice(id) => self.forget_device(&id),
                     UiCommand::CameraFound(found) => self.camera_found(found),
                     UiCommand::OpenApp(target) => self.open_app(&target),
+                    UiCommand::PressKey(binding) => self.press_named(&binding),
                 },
                 Some(input) = asks.input.recv() => self.input(input),
                 Some(done) = asks.goodbye.recv() => self.goodbye(done),
@@ -736,6 +788,12 @@ impl Projection {
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => cluster_created = None,
                 },
+                fg = foreground.recv() => {
+                    if fg.is_ok() {
+                        self.plane.refresh();
+                        self.clusters.refresh();
+                    }
+                }
             }
         }
     }

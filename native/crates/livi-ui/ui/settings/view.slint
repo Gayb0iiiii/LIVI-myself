@@ -6,10 +6,10 @@ import { Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { SettingsHeader } from "header.slint";
 import { SettingsRow, RowData, RowKind } from "row.slint";
-import { RowButton } from "actions.slint";
 import { SelectBody, NumberBody, TextBody, ColorBody, SliderBody, PendingBody, PickData, CalibrationBody, KnobData } from "fields.slint";
 import { Focus, FocusZone } from "../focus.slint";
 import { SliderGrab } from "controls.slint";
+import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 
 export { RowData, RowKind, PickData, KnobData }
 
@@ -23,7 +23,6 @@ export global SettingsState {
     in property <string> apply-text: "Apply";
     in property <[RowData]> rows;
     in property <[PickData]> picks;
-    in property <bool> read-only;
     in property <float> number-value;
     in property <float> number-min;
     in property <float> number-max;
@@ -54,12 +53,9 @@ export global SettingsState {
     in property <[KnobData]> cal-knobs;
     in property <image> reset-icon;
     in property <[int]> focus-rows;
-    in property <bool> dialog-open;
     in property <bool> capture-open;
     in property <string> capture-title;
     in property <string> capture-hint;
-    in property <string> dialog-title;
-    in property <[RowData]> dialog-rows;
     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
 
     callback back();
@@ -83,7 +79,6 @@ export global SettingsState {
     callback cal-reset(int);
     callback press(int);
     callback tool(int, int);
-    callback dialog-press(int);
     callback capture(int);
     callback capture-cancel();
 }
@@ -92,22 +87,51 @@ export component SettingsView inherits Rectangle {
     background: Theme.background;
 
     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
-    property <length> lead: Metrics.header-h + Metrics.header-mb;
+    property <string> screen-title: SettingsState.title;
+    property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
+    property <bool> keyboard-shown: Keyboard.available && root.typing;
+    property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
 
-    changed focus-index => {
-        if (focus-index < SettingsState.focus-base) {
-            flick.content-y = 0;
-            return;
+    changed keyboard-shown => {
+        if (root.keyboard-shown) {
+            Keyboard.open(root.keyboard-mode);
+        } else {
+            Keyboard.close();
         }
-        if (SettingsState.kind != ScreenKind.list && SettingsState.kind != ScreenKind.select) {
-            return;
+    }
+
+    // Separate Devices and System at the ends of the home list. Within a
+    // section, keep consecutive readings and inline controls together.
+    pure function section(k: RowKind) -> int {
+        if (k == RowKind.info) { return 1; }
+        if (k == RowKind.toggle || k == RowKind.slider) { return 2; }
+        if (k == RowKind.device || k == RowKind.item) { return 3; }
+        return 0;
+    }
+
+    pure function starts-group(i: int) -> bool {
+        if (i <= 0 || i >= SettingsState.rows.length) { return true; }
+        if (!SettingsState.can-back) {
+            return i == 1 || i == SettingsState.rows.length - 1;
         }
-        let k = focus-index - SettingsState.focus-base;
-        let top = lead + (SettingsState.kind == ScreenKind.list && k < SettingsState.focus-rows.length ? SettingsState.focus-rows[k] : k) * Metrics.row-h;
-        if (top + flick.content-y < 0) {
+        return root.section(SettingsState.rows[i].kind) != root.section(SettingsState.rows[i - 1].kind);
+    }
+
+    function reveal(top: length, h: length) {
+        if (top + flick.content-y < 0 || h >= flick.height) {
             flick.content-y = -top;
-        } else if (top + Metrics.row-h + flick.content-y > flick.height) {
-            flick.content-y = flick.height - top - Metrics.row-h;
+        } else if (top + h + flick.content-y > flick.height) {
+            flick.content-y = flick.height - top - h;
+        }
+    }
+
+    changed screen-title => {
+        flick.content-y = 0;
+        SliderGrab.held = false;
+    }
+    changed focus-index => {
+        if (SettingsState.kind == ScreenKind.select && focus-index >= SettingsState.focus-base) {
+            root.reveal((focus-index - SettingsState.focus-base) * Metrics.row-h, Metrics.row-h);
         }
     }
 
@@ -117,36 +141,49 @@ export component SettingsView inherits Rectangle {
         padding-top: Metrics.pad-top;
         padding-bottom: Metrics.pad-bottom;
 
+        HorizontalLayout {
+            height: Metrics.header-h;
+            padding-right: Theme.wide ? 225px : 0;
+            SettingsHeader {
+                title: SettingsState.title;
+                can-back: SettingsState.can-back;
+                show-apply: SettingsState.show-apply;
+                apply-text: SettingsState.apply-text;
+                back-focused: SettingsState.can-back && Focus.main(0);
+                apply-focused: SettingsState.show-apply && Focus.main(SettingsState.can-back ? 1 : 0);
+                back => { SettingsState.back(); }
+                apply => { SettingsState.apply(); }
+            }
+        }
+        Rectangle { height: Metrics.header-mb; }
         flick := Flickable {
             interactive: !SliderGrab.held;
             vertical-stretch: 1;
             content-height: body.preferred-height;
             body := VerticalLayout {
                 width: parent.width;
-                SettingsHeader {
-                    title: SettingsState.title;
-                    can-back: SettingsState.can-back;
-                    show-apply: SettingsState.show-apply;
-                    apply-text: SettingsState.apply-text;
-                    back-focused: SettingsState.can-back && Focus.main(0);
-                    apply-focused: SettingsState.show-apply && Focus.main(SettingsState.can-back ? 1 : 0);
-                    back => { SettingsState.back(); }
-                    apply => { SettingsState.apply(); }
-                }
-                Rectangle { height: Metrics.header-mb; }
                 VerticalLayout {
-                    padding-left: 0.5rem;
-                    padding-right: 0.5rem;
                     padding-bottom: 2px;
-                    if SettingsState.kind == ScreenKind.list: Rectangle {
-                        background: SettingsState.rows.length > 0 ? Theme.paper : transparent;
-                        border-radius: 10px;
-                        VerticalLayout {
+                    if SettingsState.kind == ScreenKind.list: VerticalLayout {
                         for r[i] in SettingsState.rows: Rectangle {
                             property <int> rel: root.focus-index - SettingsState.focus-base - r.focus-at;
-                            property <length> side: clamp(Ui.height * 0.28, 140px, 220px);
-                            height: r.kind == RowKind.progress ? 4px : r.kind == RowKind.picture ? self.side + 2 * Metrics.row-pad : Metrics.row-h;
+                            property <length> side: min(self.width, clamp(Ui.height * 0.28, 140px, 220px));
+                            property <bool> first: root.starts-group(i);
+                            property <bool> last: root.starts-group(i + 1);
+                            property <length> gap: i > 0 && self.first ? Metrics.group-gap : 0;
+                            property <bool> selected: root.focus-index >= SettingsState.focus-base &&
+                                root.focus-index - SettingsState.focus-base < SettingsState.focus-rows.length &&
+                                SettingsState.focus-rows[root.focus-index - SettingsState.focus-base] == i;
+                            height: self.gap + (r.kind == RowKind.progress ? 4px : r.kind == RowKind.picture ? self.side + 2 * Metrics.row-pad : Metrics.row-h);
+
+                            // Use the laid-out position, including group gaps, progress and image rows.
+                            changed selected => {
+                                if (self.selected) {
+                                    root.reveal(self.y + self.gap, self.height - self.gap);
+                                }
+                            }
                             if r.kind == RowKind.picture: Rectangle {
+                                y: parent.gap + Metrics.row-pad;
                                 width: parent.side;
                                 height: parent.side;
                                 border-radius: 8px;
@@ -164,6 +201,8 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                             if r.kind == RowKind.progress: Rectangle {
+                                y: parent.gap;
+                                height: 4px;
                                 background: Theme.primary.with-alpha(0.3);
                                 Rectangle {
                                     x: 0;
@@ -173,13 +212,14 @@ export component SettingsView inherits Rectangle {
                             }
                             if r.kind != RowKind.progress && r.kind != RowKind.picture: SettingsRow {
                                 width: parent.width;
-                                height: parent.height;
+                                y: parent.gap;
+                                height: Metrics.row-h;
                                 data: r;
                                 focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
                                 capture => { SettingsState.capture(i); }
                                 focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
-                                first: i == 0;
-                                last: i == SettingsState.rows.length - 1;
+                                first: parent.first;
+                                last: parent.last;
                                 open => { SettingsState.open(r.node); }
                                 toggle => { SettingsState.toggle(i); }
                                 slide(v) => { SettingsState.slide(r.node, v); }
@@ -188,12 +228,10 @@ export component SettingsView inherits Rectangle {
                                 tool(j) => { SettingsState.tool(i, j); }
                             }
                         }
-                        }
                     }
                     if SettingsState.kind == ScreenKind.select: SelectBody {
                         base: SettingsState.focus-base;
                         picks: SettingsState.picks;
-                        read-only: SettingsState.read-only;
                         pick(i) => { SettingsState.pick(i); }
                     }
                     if SettingsState.kind == ScreenKind.number: NumberBody {
@@ -210,6 +248,7 @@ export component SettingsView inherits Rectangle {
                         commit(s) => { SettingsState.number-commit(s); }
                     }
                     if SettingsState.kind == ScreenKind.text: TextBody {
+                        base: SettingsState.focus-base;
                         focused: Focus.main(SettingsState.focus-base);
                         editing: Focus.editing && Focus.main(SettingsState.focus-base);
                         value: SettingsState.text-value;
@@ -260,82 +299,7 @@ export component SettingsView inherits Rectangle {
                 }
             }
         }
-    }
-
-    if SettingsState.dialog-open: Rectangle {
-        background: #00000080;
-        TouchArea {}
-        card := Rectangle {
-            width: min(parent.width - 32px, 444px);
-            height: content.preferred-height;
-            border-radius: 4px;
-            background: Theme.dark ? #383838 : #ffffff;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000080;
-            content := VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 4px;
-                Text {
-                    text: SettingsState.dialog-title;
-                    color: Theme.text;
-                    font-size: 20px;
-                    font-weight: 500;
-                    height: 40px;
-                    vertical-alignment: center;
-                }
-                for r in SettingsState.dialog-rows: Rectangle {
-                    height: r.kind == RowKind.progress ? 4px : r.kind == RowKind.button ? 0 : 24px;
-                    if r.kind == RowKind.progress: Rectangle {
-                        background: Theme.primary.with-alpha(0.3);
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * r.level;
-                            background: Theme.primary;
-                        }
-                    }
-                    if r.kind == RowKind.info: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: r.label;
-                            color: r.alert ? #f44336 : Theme.text;
-                            font-size: 15px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                        if r.value != "": Text {
-                            text: r.value;
-                            color: Theme.text-secondary;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            horizontal-stretch: 0;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
-                    padding-top: 8px;
-                    height: 52px;
-                    for r[i] in SettingsState.dialog-rows: Rectangle {
-                        visible: r.kind == RowKind.button;
-                        width: r.kind == RowKind.button ? b.width : 0;
-                        b := RowButton {
-                            y: (parent.height - self.height) / 2;
-                            text: r.button;
-                            outlined: r.outlined;
-                            enabled: r.enabled;
-                            focused: Focus.zone == FocusZone.main && r.focus-at >= 0 && Focus.main-index == r.focus-at;
-                            clicked => { SettingsState.dialog-press(i); }
-                        }
-                    }
-                }
-            }
-        }
+        if root.keyboard-shown: KeyboardPanel {}
     }
 
     if SettingsState.capture-open: Rectangle {
@@ -346,8 +310,8 @@ export component SettingsView inherits Rectangle {
         Rectangle {
             width: min(parent.width - 48px, 460px);
             height: box.preferred-height;
-            border-radius: 4px;
-            background: Theme.dark ? #383838 : #ffffff;
+            border-radius: Metrics.group-radius;
+            background: Theme.paper;
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000080;
             box := VerticalLayout {
@@ -363,7 +327,8 @@ export component SettingsView inherits Rectangle {
                 Text {
                     text: SettingsState.capture-hint;
                     color: Theme.text-secondary;
-                    font-size: 14px;
+                    font-size: 16px;
+                    wrap: word-wrap;
                 }
             }
         }

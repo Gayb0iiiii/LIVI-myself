@@ -60,7 +60,7 @@ fn touch_page(screen: Screen) -> Node {
         )],
     )
     .icon("touch")
-    .disabled(Condition::DisplaysNotSettable)
+    .hidden(Condition::DisplaysNotSettable)
 }
 
 fn display_rows(screen: Screen) -> Vec<Node> {
@@ -90,7 +90,7 @@ fn display_rows(screen: Screen) -> Vec<Node> {
         .icon("displayConnector")
         .display_value()
         .options_from(OptionSource::Connectors)
-        .read_only(Condition::DisplaysNotSettable)
+        .hidden(Condition::DisplaysNotSettable)
         .page(Label::new("settings.displayConnector", "Connector")),
         Node::select(
             Label::new("settings.displayMode", "Display Mode"),
@@ -100,7 +100,7 @@ fn display_rows(screen: Screen) -> Vec<Node> {
         .icon("displayMode")
         .display_value()
         .options_from(OptionSource::DisplayModes(screen))
-        .read_only(Condition::DisplaysNotSettable)
+        .hidden(Condition::DisplaysNotSettable)
         .page(Label::new("settings.displayMode", "Display Mode")),
         Node::select(
             Label::new("settings.cameraRotation", "Rotation"),
@@ -109,7 +109,7 @@ fn display_rows(screen: Screen) -> Vec<Node> {
         )
         .icon("displayRotation")
         .display_value()
-        .read_only(Condition::DisplaysNotSettable)
+        .hidden(Condition::DisplaysNotSettable)
         .page(Label::new("settings.cameraRotation", "Rotation")),
     ]
 }
@@ -125,7 +125,7 @@ fn screen_size(
 ) -> Node {
     Node::number(Label::new(key, text), path)
         .icon(icon)
-        .disabled(Condition::DisplaysSettable)
+        .hidden(Condition::DisplaysSettable)
         .range(Some(min), Some(max), Some(1.0))
         .display_value()
         .page(Label::new(key, title))
@@ -157,7 +157,7 @@ fn window_size_page(width: Node, height: Node) -> Node {
         vec![width, height],
     )
     .icon("windowSize")
-    .disabled(Condition::DisplaysSettable)
+    .hidden(Condition::DisplaysSettable)
 }
 
 fn view_area_page(screen: Screen) -> Node {
@@ -291,7 +291,7 @@ fn connections() -> Node {
                         "wifiDedicatedInterface",
                     )
                     .icon("dedicatedInterface")
-                    .disabled(Condition::NotLinux),
+                    .hidden(Condition::NotLinux),
                     Node::custom(
                         Label::new("settings.wifiLinkSpeed", "Link Speed"),
                         "wifiInterface",
@@ -310,6 +310,11 @@ fn connections() -> Node {
             .options_from(OptionSource::BtAdapters)
             .on_pick(OnPick::SwitchDongleOn(Radio::Bt))
             .page(Label::new("settings.btAdapter", "Bluetooth Interface")),
+            Node::checkbox(
+                Label::new("settings.pairingEnabled", "Allow Pairing"),
+                "pairingEnabled",
+            )
+            .icon("btInterface"),
             Node::checkbox(
                 Label::new("settings.wirelessAaEnabled", "Wireless Android Auto"),
                 "wirelessAaEnabled",
@@ -558,6 +563,8 @@ fn key_bindings() -> Node {
             binding("settings.cycleSession", "Cycle Session", "cycleSession"),
             binding("settings.clusterLayout", "Cluster Layout", "clusterLayout"),
             binding("settings.clusterView", "Cluster View", "clusterContent"),
+            binding("settings.zoomIn", "Map Zoom In", "zoomIn"),
+            binding("settings.zoomOut", "Map Zoom Out", "zoomOut"),
             binding("settings.playPause", "Play/Pause", "playPause"),
             binding("settings.play", "Play", "play"),
             binding("settings.pause", "Pause", "pause"),
@@ -602,12 +609,6 @@ fn mfi() -> Node {
         "mfi",
         Label::new("settings.mfi", "MFi"),
         vec![
-            Node::number(Label::new("settings.i2cBus", "I2C Bus"), "carPlayMfiI2cBus")
-                .icon("i2cBus")
-                .range(Some(0.0), Some(20.0), Some(1.0))
-                .default_number(2.0)
-                .display_value()
-                .page(Label::new("settings.i2cBus", "I2C Bus")),
             Node::number(
                 Label::new("settings.mfiPowerGpio", "Power Pin"),
                 "carPlayMfiPowerGpio",
@@ -617,6 +618,7 @@ fn mfi() -> Node {
             .default_number(-1.0)
             .display_value()
             .shown(Shown::DashIfNegative)
+            .hidden(Condition::MfiOnBoard)
             .page(Label::new("settings.mfiPowerGpio", "Power Pin")),
             Node::route(
                 "mfi-certificate",
@@ -653,6 +655,11 @@ fn gps() -> Node {
                     number_choice("38400", 38400.0),
                     number_choice("57600", 57600.0),
                     number_choice("115200", 115200.0),
+                    number_choice("230400", 230400.0),
+                    #[cfg(target_os = "linux")]
+                    number_choice("460800", 460800.0),
+                    #[cfg(target_os = "linux")]
+                    number_choice("921600", 921600.0),
                 ],
             )
             .icon("gpsBaudRate")
@@ -750,7 +757,7 @@ pub fn schema() -> Node {
             Node::number(Label::new("settings.uiZoom", "UI Zoom"), "uiZoomPercent")
                 .icon("uiZoom")
                 .display_value()
-                .range(Some(50.0), Some(200.0), Some(10.0))
+                .range(Some(50.0), Some(300.0), Some(10.0))
                 .shown(Shown::Suffix("%"))
                 .page(Label::new("settings.uiZoom", "UI Zoom")),
             Node::select(
@@ -780,6 +787,35 @@ pub fn schema() -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gps_shows_serial_receiver_rates_supported_by_the_host() {
+        use crate::settings::node::Kind;
+
+        let Kind::Route { children, .. } = gps().kind else {
+            panic!("expected the GPS settings page");
+        };
+        let baud = children
+            .iter()
+            .find(|node| node.path == "gpsBaudRate")
+            .unwrap();
+        let Kind::Select { options, .. } = &baud.kind else {
+            panic!("expected a baud rate selector");
+        };
+        let has_rate = |rate| {
+            options
+                .iter()
+                .any(|choice| choice.value == OptionValue::Number(rate))
+        };
+        assert!(has_rate(230400.0), "missing 230400 baud");
+        for rate in [460800.0, 921600.0] {
+            assert_eq!(
+                has_rate(rate),
+                cfg!(target_os = "linux"),
+                "baud rate {rate}"
+            );
+        }
+    }
 
     #[test]
     fn the_language_list_matches_the_locales() {

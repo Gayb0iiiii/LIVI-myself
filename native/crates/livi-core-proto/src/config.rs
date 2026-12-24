@@ -27,11 +27,13 @@ pub struct Config {
     pub wifi_channel: u32,
     pub wifi_channel_width: u32,
     pub country: String,
+    pub pairing_enabled: bool,
 
     pub car_play_source_version: String,
-    pub car_play_mfi_i2c_bus: u32,
     pub car_play_mfi_power_gpio: i32,
     pub car_play_mfi_files: String,
+    #[serde(default)]
+    pub car_play_mfi_endpoint: String,
     pub car_play_vehicle_climate: bool,
     pub car_play_dock_position: DockPosition,
     pub car_play_cluster_content: ClusterContent,
@@ -79,6 +81,10 @@ pub struct Config {
     pub last_connected_aa_bt_mac: Option<String>,
 
     pub dark_mode: bool,
+    #[serde(default)]
+    pub reduce_motion: bool,
+    #[serde(default)]
+    pub reduce_transparency: bool,
     pub overlay_messages: bool,
     pub display_brightness: f64,
     pub display_brightness_auto: bool,
@@ -203,6 +209,7 @@ pub struct Config {
 
     pub update_nightly: bool,
     pub dismissed_packages: Vec<String>,
+    pub hidden_settings: Vec<String>,
 
     pub bindings: KeyBindings,
 }
@@ -420,6 +427,8 @@ pub struct KeyBindings {
     pub cycle_session: String,
     pub cluster_layout: String,
     pub cluster_content: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
     pub play_pause: String,
     pub play: String,
     pub pause: String,
@@ -542,7 +551,7 @@ pub fn defaults() -> Config {
         wireless_aa_enabled: false,
         wireless_cp_enabled: false,
         airplay_enabled: false,
-        wifi_password: "12345678".into(),
+        wifi_password: String::new(),
         bt_adapter: "hci0".into(),
         wifi_interface: "wlan0".into(),
         wifi_dedicated_interface: false,
@@ -550,10 +559,11 @@ pub fn defaults() -> Config {
         wifi_channel: 36,
         wifi_channel_width: 40,
         country: "DE".into(),
+        pairing_enabled: true,
         car_play_source_version: "950.7.1".into(),
-        car_play_mfi_i2c_bus: 2,
         car_play_mfi_power_gpio: -1,
         car_play_mfi_files: String::new(),
+        car_play_mfi_endpoint: String::new(),
         car_play_vehicle_climate: false,
         car_play_dock_position: DockPosition::Bottom,
         car_play_cluster_content: ClusterContent::Map,
@@ -595,6 +605,8 @@ pub fn defaults() -> Config {
         cluster_safe_area_right: 300,
         last_connected_aa_bt_mac: empty(),
         dark_mode: true,
+        reduce_motion: false,
+        reduce_transparency: false,
         overlay_messages: true,
         display_brightness: 1.0,
         display_brightness_auto: true,
@@ -684,6 +696,7 @@ pub fn defaults() -> Config {
         carplay_icon256: empty(),
         update_nightly: false,
         dismissed_packages: Vec::new(),
+        hidden_settings: Vec::new(),
         bindings: default_bindings(),
     }
 }
@@ -702,31 +715,33 @@ fn default_bindings() -> KeyBindings {
         knob_right: key(""),
         knob_up: key(""),
         knob_down: key(""),
-        home: key("KeyH"),
-        cycle_session: key("KeyS"),
-        cluster_layout: key("KeyT"),
-        cluster_content: key("KeyZ"),
-        play_pause: key("KeyP"),
+        home: key("h"),
+        cycle_session: key("s"),
+        cluster_layout: key("t"),
+        cluster_content: key("z"),
+        zoom_in: key("+"),
+        zoom_out: key("-"),
+        play_pause: key("p"),
         play: key(""),
         pause: key(""),
-        next: key("KeyN"),
-        prev: key("KeyB"),
-        accept_phone: key("KeyA"),
-        reject_phone: key("KeyR"),
-        phone_key0: key("Digit0"),
-        phone_key1: key("Digit1"),
-        phone_key2: key("Digit2"),
-        phone_key3: key("Digit3"),
-        phone_key4: key("Digit4"),
-        phone_key5: key("Digit5"),
-        phone_key6: key("Digit6"),
-        phone_key7: key("Digit7"),
-        phone_key8: key("Digit8"),
-        phone_key9: key("Digit9"),
+        next: key("n"),
+        prev: key("b"),
+        accept_phone: key("a"),
+        reject_phone: key("r"),
+        phone_key0: key("0"),
+        phone_key1: key("1"),
+        phone_key2: key("2"),
+        phone_key3: key("3"),
+        phone_key4: key("4"),
+        phone_key5: key("5"),
+        phone_key6: key("6"),
+        phone_key7: key("7"),
+        phone_key8: key("8"),
+        phone_key9: key("9"),
         phone_key_star: key(""),
         phone_key_hash: key(""),
         phone_key_hook_switch: key(""),
-        voice_assistant: key("KeyV"),
+        voice_assistant: key("v"),
         voice_assistant_release: key(""),
     }
 }
@@ -734,6 +749,15 @@ fn default_bindings() -> KeyBindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_configs_leave_the_external_mfi_endpoint_disabled() {
+        let mut value = serde_json::to_value(defaults()).unwrap();
+        assert_eq!(value["carPlayMfiEndpoint"], "");
+        value.as_object_mut().unwrap().remove("carPlayMfiEndpoint");
+        let cfg: Config = serde_json::from_value(value).unwrap();
+        assert!(cfg.car_play_mfi_endpoint.is_empty());
+    }
 
     fn coupled(stored: [bool; 4], asked: &[(&str, bool)]) -> [bool; 4] {
         let mut cfg = defaults();
@@ -746,6 +770,23 @@ mod tests {
         cfg.set_night_modes(modes);
         cfg.couple_night_modes(|k| asked.iter().any(|(key, _)| *key == k));
         cfg.night_modes()
+    }
+
+    #[test]
+    fn older_configs_keep_effects_and_new_preferences_round_trip() {
+        let mut old = serde_json::to_value(defaults()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("reduceMotion");
+        fields.remove("reduceTransparency");
+        let mut config: Config = serde_json::from_value(old).unwrap();
+        assert!(!config.reduce_motion && !config.reduce_transparency);
+
+        config.reduce_motion = true;
+        config.reduce_transparency = true;
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["reduceMotion"], true);
+        assert_eq!(saved["reduceTransparency"], true);
+        assert_eq!(serde_json::from_value::<Config>(saved).unwrap(), config);
     }
 
     #[test]

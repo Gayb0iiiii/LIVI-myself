@@ -9,10 +9,12 @@ use crate::i18n::Strings;
 use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::custom::{self, rows as custom_rows};
+use crate::settings::mask;
 use crate::settings::node::{
-    Choice, CustomPage, Kind, Label, Node, OnPick, OptionValue, Radio, Shown,
+    Choice, CustomPage, Kind, Label, Node, OnPick, OptionSource, OptionValue, Radio,
+    Screen as Display, Shown,
 };
-use crate::settings::sources::{Offer, holds, is_dongle, offers, unit};
+use crate::settings::sources::{Offer, display_for, is_dongle, offers, unit};
 use crate::settings::value::{as_f64, get, patch, same};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,18 +98,10 @@ pub struct Device {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Local {
-    CloseDialog,
     ToProjection,
     Browse(crate::settings::custom::files::Wanted),
     PickEntry(usize),
     CalibrateTouch(usize),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dialog {
-    pub title: String,
-    pub rows: Vec<Row>,
-    pub key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -140,12 +134,10 @@ pub enum Screen {
     List {
         title: String,
         rows: Vec<Row>,
-        dialog: Option<Dialog>,
     },
     Select {
         title: String,
         options: Vec<Pick>,
-        read_only: bool,
     },
     Number {
         title: String,
@@ -243,15 +235,35 @@ fn offline_label(t: &Strings, o: &Offer) -> String {
 
 pub fn default_color(path: &str) -> &'static str {
     match path {
-        "primaryColorDark" => "#00adad",
-        "primaryColorLight" => "#008585",
-        "highlightColorLight" => "#007575",
-        "backgroundColorDark" => "#000000",
-        "backgroundColorLight" => "#f5f5f5",
-        "textColorDark" => "#ffffff",
-        "textColorLight" => "#000000",
-        _ => "#009494",
+        "primaryColorDark" => "#94caff",
+        "primaryColorLight" => "#0058b8",
+        "highlightColorLight" => "#1267c9",
+        "backgroundColorDark" => "#11151c",
+        "backgroundColorLight" => "#ecf0f5",
+        "textColorDark" => "#f6f7fb",
+        "textColorLight" => "#151c27",
+        _ => "#529eea",
     }
+}
+
+fn resolved(node: &Node, source: OptionSource, state: &Value) -> Option<String> {
+    let (screen, field) = match source {
+        OptionSource::DisplayModes(screen) => (screen, "panelDefault"),
+        OptionSource::Connectors => {
+            let screen = match node.path.rsplit('.').next()? {
+                "main" => Display::Main,
+                "cluster" => Display::Cluster,
+                "aux" => Display::Aux,
+                _ => return None,
+            };
+            (screen, "connector")
+        }
+        _ => return None,
+    };
+    display_for(state, screen)?[field]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 fn choices(node: &Node, state: &Value, t: &Strings) -> Vec<Offer> {
@@ -261,14 +273,21 @@ fn choices(node: &Node, state: &Value, t: &Strings) -> Vec<Offer> {
     else {
         return Vec::new();
     };
-    let fixed = options.iter().map(|c: &Choice| Offer {
-        label: label(t, &c.label),
-        value: option_value(&c.value),
-        offline: false,
+    let automatic = source.and_then(|src| resolved(node, src, state));
+    let fixed = options.iter().map(|c: &Choice| {
+        let name = label(t, &c.label);
+        Offer {
+            label: match (&c.value, &automatic) {
+                (OptionValue::Text(""), Some(now)) => format!("{now} ({name})"),
+                _ => name,
+            },
+            value: option_value(&c.value),
+            offline: false,
+        }
     });
     let mut out: Vec<Offer> = fixed.collect();
     if let Some(src) = source {
-        for o in offers(*src, state, t) {
+        for o in offers(*src, state) {
             if !out.iter().any(|x| same(&x.value, &o.value)) {
                 out.push(o);
             }
@@ -352,13 +371,13 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         );
     }
     let raw = get(config, node.path);
-    let mut enabled = node.disabled.is_none_or(|c| !holds(c, &state["system"]));
-    if let Kind::Select {
-        read_only: Some(c), ..
-    } = &node.kind
-    {
-        enabled &= !holds(*c, &state["system"]);
-    }
+    let enabled = !matches!(
+        node.kind,
+        Kind::Select {
+            source: Some(_),
+            ..
+        }
+    ) || !choices(node, state, t).is_empty();
     let kind = match &node.kind {
         Kind::Route { .. } => RowKind::Route,
         Kind::Checkbox | Kind::Toggle => RowKind::Switch,
@@ -426,6 +445,19 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    fn chain(&self, stack: &[usize]) -> Vec<&'static str> {
+        let mut node = &self.root;
+        let mut chain = Vec::new();
+        for &i in stack {
+            let Some(next) = node.children().get(i) else {
+                break;
+            };
+            chain.extend(next.route_key());
+            node = next;
+        }
+        chain
+    }
+
     pub fn node(&self, stack: &[usize]) -> Option<&Node> {
         stack
             .iter()
@@ -447,29 +479,29 @@ impl Settings {
             });
         }
         Some(match &node.kind {
-            Kind::Route { children, .. } => Screen::List {
-                title,
-                rows: children
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, c)| {
-                        let inline = match c.kind {
-                            Kind::Custom(page) => custom_rows(page, state, t, &self.facts),
-                            Kind::BtDeviceList => Some(custom::devices(state, t)),
-                            _ => None,
-                        };
-                        inline
-                            .unwrap_or_else(|| vec![row(c, state, t)])
-                            .into_iter()
-                            .map(move |r| Row { node: i, ..r })
-                    })
-                    .collect(),
-                dialog: children.iter().find_map(|c| match c.kind {
-                    Kind::Custom(page) => custom::dialog(page, state, t, &self.facts),
-                    _ => None,
-                }),
-            },
-            Kind::Select { read_only, .. } => Screen::Select {
+            Kind::Route { children, .. } => {
+                let chain = self.chain(stack);
+                Screen::List {
+                    title,
+                    rows: children
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| mask::shows(c, &chain, state))
+                        .flat_map(|(i, c)| {
+                            let inline = match c.kind {
+                                Kind::Custom(page) => custom_rows(page, state, t, &self.facts),
+                                Kind::BtDeviceList => Some(custom::devices(state, t)),
+                                _ => None,
+                            };
+                            inline
+                                .unwrap_or_else(|| vec![row(c, state, t)])
+                                .into_iter()
+                                .map(move |r| Row { node: i, ..r })
+                        })
+                        .collect(),
+                }
+            }
+            Kind::Select { .. } => Screen::Select {
                 title,
                 options: choices(node, state, t)
                     .into_iter()
@@ -479,7 +511,6 @@ impl Settings {
                         offline: o.offline,
                     })
                     .collect(),
-                read_only: read_only.is_some_and(|c| holds(c, &state["system"])),
             },
             Kind::Number {
                 min,
@@ -587,15 +618,11 @@ impl Settings {
         let Kind::Select {
             label_path,
             on_pick,
-            read_only,
             ..
         } = &node.kind
         else {
             return Vec::new();
         };
-        if read_only.is_some_and(|c| holds(c, &state["system"])) {
-            return Vec::new();
-        }
         let Some(o) = choices(node, state, t).into_iter().nth(option) else {
             return Vec::new();
         };
@@ -676,6 +703,51 @@ mod tests {
     use super::*;
     use crate::settings::schema;
 
+    fn list(keys: &[&str], state: &Value) -> Vec<Row> {
+        let s = Settings::new(schema());
+        let stack = s.find(keys).unwrap();
+        let Some(Screen::List { rows, .. }) = s.screen(&stack, state, &Strings::default()) else {
+            panic!("{keys:?} is a list");
+        };
+        rows
+    }
+
+    #[test]
+    fn hidden_settings_leave_rows_out_and_keep_their_nodes() {
+        let state = json!({ "config": { "hiddenSettings": ["dashboard.cluster"] } });
+        let rows = list(&["general", "tabSettings", "dashboard"], &state);
+        let labels: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.node)).collect();
+        assert_eq!(
+            &labels[..3],
+            [("Main Screen", 0), ("Aux Screen", 2), ("Dashboards", 3)]
+        );
+    }
+
+    #[test]
+    fn a_choice_with_nothing_to_choose_is_greyed_out() {
+        let rows = list(&["general", "tabSettings", "camera"], &json!({}));
+        let camera = rows.iter().find(|r| r.label == "Camera").unwrap();
+        assert!(!camera.enabled);
+        let state = json!({ "cameras": [{ "id": "/dev/video0", "label": "Cam" }] });
+        let rows = list(&["general", "tabSettings", "camera"], &state);
+        assert!(rows.iter().find(|r| r.label == "Camera").unwrap().enabled);
+    }
+
+    #[test]
+    fn the_display_defaults_name_what_they_resolve_to() {
+        let state = json!({
+            "system": {
+                "displaysSettable": true,
+                "displays": [{ "connector": "HDMI-A-1", "screen": "main", "current": "1920x1080@60", "panelDefault": "3840x2160", "modes": ["3840x2160", "1920x1080"] }]
+            },
+            "config": { "displayConnector": { "main": "" }, "displayMode": { "main": "" } }
+        });
+        let rows = list(&["general", "screenSettings", "mainScreen"], &state);
+        let value = |l: &str| rows.iter().find(|r| r.label == l).unwrap().value.clone();
+        assert_eq!(value("Connector"), "HDMI-A-1 (Automatic)");
+        assert_eq!(value("Display Mode"), "3840x2160 (Panel default)");
+    }
+
     #[test]
     fn whole_numbers_go_out_as_integers() {
         assert_eq!(option_value(&OptionValue::Number(90.0)), json!(90));
@@ -705,6 +777,16 @@ mod tests {
         };
         assert!(patch["uiZoomPercent"].is_u64());
         assert_eq!(patch["uiZoomPercent"], json!(110));
+    }
+
+    #[test]
+    fn ui_zoom_accepts_three_hundred_percent() {
+        let s = Settings::new(schema());
+        let stack = s.find(&["general", "uiZoomPercent"]).expect("zoom setting");
+        let Some(Change::Config(patch)) = s.number(&stack, 300.0, &state()) else {
+            panic!("300 percent should be accepted as a zoom setting");
+        };
+        assert_eq!(patch["uiZoomPercent"], json!(300));
     }
 
     #[test]
@@ -800,6 +882,25 @@ mod tests {
                 Change::Config(json!({ "audioOutputDeviceLabel": "HDMI" })),
             ]
         );
+    }
+
+    #[test]
+    fn appearance_effect_switches_write_live_config_changes() {
+        use livi_core_proto::apply::{Takes, takes};
+
+        let s = Settings::new(schema());
+        for key in ["reduceMotion", "reduceTransparency"] {
+            let path = s.find(&["appearance", key]).unwrap();
+            let (index, parent) = path.split_last().unwrap();
+            assert_eq!(takes(key), Takes::Now);
+            for enabled in [false, true] {
+                let state = json!({ "config": { (key): enabled } });
+                assert_eq!(
+                    s.toggle(parent, *index, &state),
+                    Some(Change::Config(json!({ (key): !enabled })))
+                );
+            }
+        }
     }
 
     #[test]

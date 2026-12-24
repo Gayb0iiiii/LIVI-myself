@@ -4,13 +4,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use livi_core_proto::aa_events::{AaHelperEvent, RemoteCommand};
 use livi_core_proto::config::Config;
 use livi_core_proto::helper::HelperSockets;
 use livi_core_proto::message::MediaControl;
-use livi_core_proto::state::{Front, Protocol, Screen, State};
+use livi_core_proto::state::{Front, PerScreen, Protocol, Screen, State};
 use livi_cp::helper_sock::HelperSock;
 use livi_cp::pairings::Pairings;
 use livi_cp::stack::StackCtx;
@@ -75,19 +76,10 @@ async fn follow_displays(
         let Some(list) = displays.borrow_and_update().clone() else {
             continue;
         };
-        let main = list
-            .iter()
-            .find(|d| d.screen == Some(livi_core_proto::state::Screen::Main))
-            .and_then(|d| Some((d.connector.clone(), d.current.clone()?)));
         hub.update(|s| {
             s.system.displays_settable = true;
             s.system.displays = list;
         });
-        let cfg = hub.config();
-        let kiosk = cfg.kiosk.main || std::env::var("LIVI_KIOSK").is_ok_and(|v| v == "1");
-        if kiosk && let Some((connector, current)) = main {
-            crate::audio::host_output::pin(&connector, &current).await;
-        }
     }
 }
 
@@ -167,6 +159,13 @@ impl Services {
         let mirror = receiver
             .as_ref()
             .map(crate::projection::airplay::Receiver::mirror);
+        let mirror_features = receiver
+            .as_ref()
+            .map(crate::projection::airplay::Receiver::features);
+        if let (Some(f), Some(codecs)) = (&mirror_features, livi_media::output::board_codecs()) {
+            crate::projection::airplay::offer_hevc(f, android_auto::codecs(&codecs).hevc);
+        }
+        let announced = mirror_features.clone();
         let helper_restart = Arc::new(Notify::new());
         let applied = hub.applied();
         let env_identity = identity.clone();
@@ -185,13 +184,21 @@ impl Services {
                     livi_core_proto::helper::HelperStart {
                         mirror: mirror.clone().map(|m| livi_core_proto::helper::Mirror {
                             name: livi_core_proto::helper::mirror_name(&start.settings.car_name),
+                            txt: match &announced {
+                                Some(f) => livi_core_proto::features::with_features(
+                                    &m.txt,
+                                    f.load(Ordering::Relaxed),
+                                ),
+                                None => m.txt.clone(),
+                            },
                             ..m
                         }),
                         ..start
                     }
                 }),
                 restart: helper_restart.clone(),
-                use_sudo: cfg!(target_os = "linux"),
+                // SAFETY: geteuid has no preconditions.
+                use_sudo: cfg!(target_os = "linux") && unsafe { libc::geteuid() } != 0,
                 user_data: user_data.to_path_buf(),
                 restart_delay: HELPER_RESTART_DELAY,
                 max_restarts: Some(HELPER_MAX_RESTARTS),
@@ -261,6 +268,7 @@ impl Services {
             state.clone(),
         ));
         tokio::spawn(crate::vehicle::blinker::run(hub.clone(), gst.clone()));
+        tokio::spawn(crate::audio::heard::follow(hub.clone(), gst.clone()));
         tokio::spawn(crate::camera::run(
             hub.clone(),
             gst.clone(),
@@ -270,6 +278,7 @@ impl Services {
             host_ready_rx,
         ));
         tokio::spawn(follow_display_mode(hub.applied(), ctrl.clone()));
+        tokio::spawn(follow_screen_mm(hub.clone()));
         tokio::spawn(forward_touches(
             ctrl.touches(),
             asks.input_from_compositor.clone(),
@@ -279,7 +288,7 @@ impl Services {
             hub.clone(),
             settings.clone(),
         ));
-        #[cfg(usb_host)]
+        #[cfg(all(usb_host, feature = "sdr"))]
         if let Some(radio_asks) = asks.radio.take() {
             tokio::spawn(crate::radio::run(
                 hub.clone(),
@@ -290,7 +299,7 @@ impl Services {
                 resume_radio,
             ));
         }
-        #[cfg(not(usb_host))]
+        #[cfg(not(all(usb_host, feature = "sdr")))]
         let _ = (asks.radio.take(), resume_radio);
 
         let carplay = CarPlay {
@@ -302,6 +311,7 @@ impl Services {
             user_data: user_data.to_path_buf(),
             sockets: paths.helper.clone(),
             probe: host_launch(&res, user_data, None),
+            mirror_features,
             debug: helper::debug(&cfg),
             helper_restart,
             telemetry,
@@ -324,6 +334,7 @@ impl Services {
             clusters.clone(),
         ));
         tokio::spawn(follow_audio_output(state.clone(), gst.clone()));
+        tokio::spawn(follow_muted(state.clone(), gst.clone()));
         tokio::spawn(follow_host(gst, plane, airplay_plane, clusters, state));
 
         Self {
@@ -370,6 +381,7 @@ struct CarPlay {
     user_data: PathBuf,
     sockets: HelperSockets,
     probe: Option<Launch>,
+    mirror_features: Option<Arc<AtomicU64>>,
     debug: bool,
     helper_restart: Arc<Notify>,
     telemetry: mpsc::UnboundedSender<serde_json::Value>,
@@ -396,12 +408,18 @@ impl CarPlay {
         source.follow();
         let probing = source.clone();
         if let Some(probe) = self.probe {
+            let mirror_features = self.mirror_features;
             tokio::spawn(async move {
                 let Some(codecs) = livi_media::output::probe_codecs(&probe).await else {
                     return;
                 };
                 println!("[core] output codecs {codecs}");
-                probing.set_codecs(android_auto::codecs(&codecs));
+                let offered = android_auto::codecs(&codecs);
+                if let Some(f) = &mirror_features {
+                    crate::projection::airplay::offer_hevc(f, offered.hevc);
+                }
+                probing.set_codecs(offered);
+                probing.set_url_video(codecs.url);
                 let _ = tokio::task::spawn_blocking(move || probing.refresh()).await;
             });
         }
@@ -424,6 +442,7 @@ impl CarPlay {
         let wants = *asks.wants.borrow();
         let shared = Shared::new(&self.sockets.shared);
         tokio::spawn(remote_input(shared.clone(), asks.commands_back.clone()));
+        tokio::spawn(crate::pairing::run(shared.clone(), hub.clone()));
         let devices = Devices::new(
             &self.user_data.join("devices.json"),
             HelperSock::new(&self.sockets.carplay),
@@ -461,6 +480,8 @@ impl CarPlay {
             telemetry: self.telemetry,
             settings: self.settings,
             themes: self.user_data.join("themes"),
+            mfi_chip: self.sockets.mfi_chip.clone(),
+            ui_keys: asks.ui_keys.clone(),
         };
         let mut projection = Projection::new(
             hub,
@@ -571,6 +592,13 @@ fn changed_screens(last: Option<&Config>, now: &Config) -> Vec<ScreenWant> {
         .collect()
 }
 
+/// Only what the compositor follows, the whole state also carries artwork and device lists.
+struct Seen {
+    config: Config,
+    front: PerScreen<Front>,
+    shown: (bool, bool, bool),
+}
+
 async fn follow_state(
     mut state: watch::Receiver<State>,
     ctrl: CompositorControl,
@@ -578,9 +606,23 @@ async fn follow_state(
     airplay: Arc<MainPlane>,
     clusters: Arc<ClusterPlanes>,
 ) {
-    let mut last: Option<State> = None;
+    let shown = |s: &State| {
+        (
+            s.front.main == Front::Projection,
+            s.sessions.active == Some(Protocol::Airplay),
+            s.sessions.held,
+        )
+    };
+    let mut last: Option<Seen> = None;
     loop {
-        let now = state.borrow_and_update().clone();
+        let now = {
+            let s = state.borrow_and_update();
+            Seen {
+                config: s.config.clone(),
+                front: s.front,
+                shown: shown(&s),
+            }
+        };
         let display_changed = last.as_ref().is_none_or(|l| {
             l.config.dark_mode != now.config.dark_mode
                 || l.config.background_color_dark != now.config.background_color_dark
@@ -619,21 +661,21 @@ async fn follow_state(
         {
             ctrl.aspect("main", Some(stream(&now.config)));
         }
-        let shown = |s: &State| {
-            (
-                s.front.main == Front::Projection,
-                s.sessions.active == Some(Protocol::Airplay),
-                s.sessions.held,
-            )
-        };
-        if last.as_ref().is_none_or(|l| shown(l) != shown(&now)) {
-            let (projection, mirrored, held) = shown(&now);
-            plane.set_visible(projection && !mirrored);
-            airplay.set_visible(projection && mirrored && !held);
-        }
         if last.as_ref().is_none_or(|l| l.front != now.front) {
             let f = &now.front;
+            let cluster_on_main = f.main == Front::Cluster;
+            if cluster_on_main {
+                plane.give_way(true);
+            }
             clusters.show_on([f.main, f.cluster, f.aux].map(|f| f == Front::Cluster));
+            if !cluster_on_main {
+                plane.give_way(false);
+            }
+        }
+        if last.as_ref().is_none_or(|l| l.shown != now.shown) {
+            let (projection, mirrored, held) = now.shown;
+            plane.set_visible(projection && !mirrored);
+            airplay.set_visible(projection && mirrored && !held);
         }
         last = Some(now);
         if state.changed().await.is_err() {
@@ -689,6 +731,21 @@ fn name_of(screen: Screen) -> &'static str {
     }
 }
 
+async fn follow_screen_mm(hub: Arc<Hub>) {
+    let mut applied = hub.applied();
+    loop {
+        let mm = {
+            let cfg = applied.borrow_and_update();
+            Some((cfg.screen_width_mm.main, cfg.screen_height_mm.main))
+                .filter(|&(w, h)| w > 0 && h > 0)
+        };
+        hub.update(|s| s.system.screen_mm = mm);
+        if applied.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 async fn follow_display_mode(mut applied: watch::Receiver<Config>, ctrl: CompositorControl) {
     let mut last = None;
     loop {
@@ -719,6 +776,17 @@ async fn follow_audio_output(mut state: watch::Receiver<State>, gst: Output) {
         if now != device {
             gst.set_audio_output(now.as_deref().unwrap_or(""));
             device = now;
+        }
+    }
+}
+
+async fn follow_muted(mut state: watch::Receiver<State>, gst: Output) {
+    let mut muted = false;
+    while state.changed().await.is_ok() {
+        let now = state.borrow_and_update().system.muted;
+        if now != muted {
+            gst.set_audio_muted(now);
+            muted = now;
         }
     }
 }

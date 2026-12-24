@@ -14,6 +14,7 @@ use livi_helper_stack::ident::Identity;
 use livi_helper_stack::livi_sock::{Bluez, Broadcaster, run_bluetooth};
 use livi_helper_stack::mfi_async::SharedCoprocessor;
 use livi_helper_stack::net;
+use livi_helper_stack::pairing::Pairing;
 use livi_helper_stack::reconnect;
 use livi_helper_stack::sco::ScoSink;
 use livi_helper_stack::state::HelperState;
@@ -38,14 +39,7 @@ pub struct Bluetooth {
     pub aa_events: Broadcaster,
     pub wired_phones: WiredPhones,
     pub sco_sink: ScoSink,
-}
-
-pub fn ap_iface(chosen: &str) -> String {
-    let iface = crate::or(chosen, "wlan0");
-    if iface != livi_link_host::link::CHOICE {
-        return iface;
-    }
-    livi_link_host::link::host_iface().unwrap_or(iface)
+    pub pairing: Pairing,
 }
 
 pub fn session_cp(cp: &CpConfig, dongle_ap: bool) -> CpConfig {
@@ -107,7 +101,8 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
         if wireless.carplay { "on" } else { "off" },
         if wireless.android_auto { "on" } else { "off" }
     );
-    let (conn, mut incoming, held) = bt::start(&adapter, &b.identity.name, wireless).await?;
+    let (conn, mut incoming, held) =
+        bt::start(&adapter, &b.identity.name, wireless, b.pairing.clone()).await?;
     let bt_mac = bt::adapter_address(&conn, &adapter).await?;
     println!(
         "[helper] adapter {} up (RFCOMM ch {})",
@@ -179,7 +174,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
         }
     }
 
-    let shared_events = Broadcaster::default();
+    let shared_events = b.pairing.events();
     let mpris = match bt::start_media_player(&conn, &adapter, shared_events.clone()).await {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -206,6 +201,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
                 .dongle_ap
                 .then_some(livi_link_host::ap::deauth as fn() -> Option<usize>),
             bluetooth: None,
+            pairing: b.pairing.clone(),
         };
         let path = b.sockets.shared.clone();
         tokio::spawn(async move {
@@ -236,7 +232,7 @@ async fn access_point(cfg: &AaConfig, dongle_ap: bool) -> Told {
     tokio::task::spawn_blocking(move || {
         if dongle_ap {
             let passphrase = base.passphrase.clone();
-            return on_dongle(&base, passphrase);
+            return on_dongle(&base, passphrase, livi_link_host::link::CHOICE);
         }
         let iface = base.wifi_iface.clone();
         let live = livi_link_host::on_air(&iface);

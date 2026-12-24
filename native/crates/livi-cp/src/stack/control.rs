@@ -12,11 +12,9 @@ impl<M: Media> Conn<M> {
     ) -> io::Result<()> {
         if let Some(cipher) = self.cipher.as_mut() {
             self.sealed.extend_from_slice(chunk);
-            let (data, rest) = cipher
-                .decrypt(&self.sealed)
+            cipher
+                .open(&mut self.sealed, &mut self.plain)
                 .map_err(|_| io::Error::other("control channel decrypt failed"))?;
-            self.sealed = rest;
-            self.plain.extend(data);
         } else {
             self.plain.extend_from_slice(chunk);
         }
@@ -200,7 +198,9 @@ impl<M: Media> Conn<M> {
             {
                 entries.push((ui_sync::INFO_KEY.to_string(), Value::Dict(Vec::new())));
             }
-            if let Some(state) = &self.vehicle_state {
+            if self.offered_vehicle_state
+                && let Some(state) = &self.vehicle_state
+            {
                 info::add_display_panels(&mut info, cfg.theme_displays.as_ref());
                 if let Value::Dict(entries) = &mut info {
                     entries.push(state.info_entry());

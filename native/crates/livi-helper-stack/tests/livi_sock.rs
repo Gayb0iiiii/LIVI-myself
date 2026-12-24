@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+#[cfg(feature = "bluez")]
 use base64::Engine;
+#[cfg(feature = "bluez")]
 use base64::engine::general_purpose::STANDARD;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -48,7 +50,7 @@ fn config(path: &str) -> LiviSockConfig {
             ap_on_air: None,
             wifi_iface: "none0".into(),
             ssid: "LIVI".into(),
-            passphrase: "12345678".into(),
+            passphrase: "lmx4-di3j-rdv4-8cqi".into(),
             channel: livi_wifi::Channel::of_number(36),
             airplay_port: 7000,
             source_version: "950.7.1".into(),
@@ -65,6 +67,7 @@ fn config(path: &str) -> LiviSockConfig {
         disconnect: None,
         targets: None,
         cp_live: None,
+        bt_mac_live: None,
     }
 }
 
@@ -153,6 +156,7 @@ async fn request(path: &str, line: &str) -> String {
     resp.trim().to_string()
 }
 
+#[cfg(feature = "bluez")]
 #[tokio::test]
 async fn certificate_sign_and_subscribe() {
     let dir = std::env::temp_dir().join(format!("livi-sock-{}", std::process::id()));

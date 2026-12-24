@@ -73,7 +73,7 @@ impl<M: Media> Conn<M> {
         if !offered.is_empty() {
             println!("[cpStack] phone offers {}", offered.join(", "));
         }
-        if offered.contains(&video_playback::FEATURE) {
+        if offered.contains(&video_playback::FEATURE) && self.told(|info| info.video_playback) {
             self.video_playback = true;
             if let Some(root) = &self.ctx.video_capture {
                 let capture = video_playback::Capture::new(root);
@@ -260,7 +260,7 @@ impl<M: Media> Conn<M> {
             clock_rate: if is_opus { 48000 } else { sample_rate },
             channels,
             latency_ms: if latency_ms > 0 { latency_ms } else { 1000 },
-            realtime: profile.kind != AudioKind::Media,
+            realtime: kind != STREAM_MAIN_HIGH_AUDIO,
             device,
         };
         let opened = self.ctx.media.open_audio(key, request).await;

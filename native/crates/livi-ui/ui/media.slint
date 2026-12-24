@@ -22,10 +22,19 @@ export component Progress inherits Rectangle {
 
     property <bool> dragging;
     property <float> drag-share;
-    property <float> shown: dragging ? drag-share : progress;
+    in property <bool> player;
+    in property <length> target-height: 56px;
+    property <bool> seekable: can-seek && total-ms > 0;
+    property <float> shown: dragging ? drag-share : clamp(progress, 0, 1);
     property <float> shown-ms: shown * total-ms;
-    property <length> knob-h: round(bar-height * 2.4 / 1px) * 1px;
-    property <length> knob-w: round(knob-h * 1.75 / 1px) * 1px;
+    property <length> thickness: dragging ? bar-height * 1.7 : bar-height;
+    property <length> knob: dragging ? 24px : 12px;
+    property <length> side: player ? 0px : 58px;
+    property <length> clock-h: player ? min(24px, self.height * 0.38) : self.height;
+    property <color> fill: player ? Theme.text : Theme.highlight;
+    changed seekable => { if (!root.seekable) { root.dragging = false; } }
+    changed total-ms => { root.dragging = false; }
+    animate thickness, knob { duration: Theme.reduced-motion ? 0ms : 100ms; }
 
     pure function clock(ms: float) -> string {
         let s = floor(max(ms, 0) / 1000);
@@ -34,87 +43,81 @@ export component Progress inherits Rectangle {
         return m + ":" + (r < 10 ? "0" : "") + r;
     }
 
-    height: max(knob-h, 20px);
-    HorizontalLayout {
-        spacing: 12px;
-        Text {
-            min-width: 3.5 * 14px;
-            text: root.clock(root.dragging ? root.shown-ms : root.elapsed-ms);
-            color: root.text-color;
-            font-size: 14px;
-            vertical-alignment: center;
-        }
-        track := Rectangle {
-            horizontal-stretch: 1;
+    height: target-height;
+    Text {
+        x: 0;
+        y: root.height - self.height;
+        height: root.clock-h;
+        text: root.clock(root.dragging ? root.shown-ms : root.elapsed-ms);
+        color: root.text-color;
+        font-size: root.player && root.height >= 60px ? 18px : 14px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.width - self.width;
+        y: root.height - self.height;
+        height: root.clock-h;
+        text: "−" + root.clock(root.total-ms - (root.dragging ? root.shown-ms : root.elapsed-ms));
+        color: root.text-color;
+        font-size: root.player && root.height >= 60px ? 18px : 14px;
+        vertical-alignment: center;
+    }
+    track := Rectangle {
+        x: root.side;
+        width: max(1px, root.width - 2 * root.side);
+        height: root.height;
+        property <length> center-y: (self.height - (root.player ? root.clock-h : 0px)) / 2;
+        Rectangle {
+            y: track.center-y - self.height / 2;
+            height: root.thickness;
+            border-radius: self.height / 2;
+            background: Theme.track;
             Rectangle {
-                y: (parent.height - root.bar-height) / 2;
-                height: root.bar-height;
-                border-radius: root.bar-height / 1.6;
-                clip: true;
-                background: Theme.track;
-                drop-shadow-blur: root.focused ? 8px : 0;
-                drop-shadow-color: Theme.highlight.with-alpha(0.35);
-                Rectangle {
-                    x: 0;
-                    width: parent.width * root.shown;
-                    background: Theme.highlight;
-                }
-            }
-            if root.can-seek: Rectangle {
-                width: root.knob-w + 16px;
-                height: root.knob-h + 16px;
-                y: (parent.height - self.height) / 2;
-                x: clamp(parent.width * root.shown - root.knob-w / 2, 0, parent.width - root.knob-w) - 8px;
-                border-radius: self.height / 2;
-                background: Focus.editing ? Theme.text.with-alpha(0.2) : Theme.highlight.with-alpha(0.3);
-                opacity: root.focused ? 1 : 0;
-                animate opacity, background { duration: 140ms; }
-            }
-            if root.can-seek: Rectangle {
-                width: root.knob-w;
-                height: root.knob-h;
-                y: (parent.height - self.height) / 2;
-                x: clamp(parent.width * root.shown - self.width / 2, 0, parent.width - self.width);
-                border-radius: self.height / 2;
-                background: Theme.highlight;
-                drop-shadow-blur: 4px;
-                drop-shadow-offset-y: 1px;
-                drop-shadow-color: #00000059;
-            }
-            TouchArea {
-                enabled: root.can-seek && root.total-ms > 0;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) {
-                        root.dragging = true;
-                        root.drag-share = clamp(self.mouse-x / self.width, 0, 1);
-                    } else if (e.kind == PointerEventKind.up && root.dragging) {
-                        root.dragging = false;
-                        root.seek(clamp(self.mouse-x / self.width, 0, 1));
-                    } else if (e.kind == PointerEventKind.cancel) {
-                        root.dragging = false;
-                    }
-                }
-                moved => {
-                    if (root.dragging) {
-                        root.drag-share = clamp(self.mouse-x / self.width, 0, 1);
-                    }
-                }
+                x: 0;
+                width: parent.width * root.shown;
+                border-radius: min(self.height, self.width) / 2;
+                background: root.fill;
             }
         }
-        Text {
-            min-width: 3.5 * 14px;
-            text: "-" + root.clock(root.total-ms - (root.dragging ? root.shown-ms : root.elapsed-ms));
-            color: root.text-color;
-            font-size: 14px;
-            horizontal-alignment: right;
-            vertical-alignment: center;
+        if root.seekable: Rectangle {
+            width: root.knob;
+            height: self.width;
+            y: track.center-y - self.height / 2;
+            x: clamp(parent.width * root.shown - self.width / 2, 0px, max(0px, parent.width - self.width));
+            border-radius: self.height / 2;
+            background: root.fill;
+            if root.focused: Rectangle {
+                width: parent.width + 16px;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: Focus.editing ? 5px : 3px;
+                border-color: Theme.primary;
+            }
+        }
+        TouchArea {
+            enabled: root.seekable;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    root.dragging = true;
+                    root.drag-share = clamp(self.mouse-x / self.width, 0, 1);
+                } else if (e.kind == PointerEventKind.up && root.dragging) {
+                    root.dragging = false;
+                    root.seek(clamp(self.mouse-x / self.width, 0, 1));
+                } else if (e.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                if (root.dragging) {
+                    root.drag-share = clamp(self.mouse-x / self.width, 0, 1);
+                }
+            }
         }
     }
 }
 
 component PhonePlayer inherits Rectangle {
     in property <int> focus-base;
-    in property <length> tabs-h;
     in property <string> track-title;
     in property <string> artist;
     in property <string> album;
@@ -134,128 +137,146 @@ component PhonePlayer inherits Rectangle {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    geo := MediaGeometry {
-        w: root.width / 1px;
-        h: root.height / 1px;
-    }
-
-    out property <bool> art-shown: geo.two-col;
-    property <int> off: focus-base + (geo.two-col ? 1 : 0);
+    // Keep the playback column in the same place if artwork or metadata is missing.
+    out property <bool> art-shown: root.width >= 380px && root.height >= 166px;
+    property <int> off: focus-base + (art-shown ? 1 : 0);
+    property <length> pad: clamp(root.width * 0.052, 12px, 72px);
+    property <length> content-w: min(1350px, root.width - 2 * root.pad);
+    property <length> start-x: (root.width - root.content-w) / 2;
+    property <length> gap: root.art-shown ? min(80px, root.content-w * 0.07) : 0px;
+    property <length> art: !root.art-shown ? 0px :
+        min(root.content-w * 0.46, root.height * 0.8, root.content-w - root.gap - 210px);
+    property <length> right-w: root.content-w - root.art - root.gap;
+    property <length> block-h: min(root.height * 0.94, 640px);
+    property <length> center-y: root.height * 0.48;
+    property <bool> compact: root.block-h < 260px;
+    property <length> control: min(root.right-w * 0.29, clamp(root.block-h * 0.18, 52px, 108px));
+    property <length> seek-h: root.compact ? min(48px, root.block-h * 0.27) : clamp(root.block-h * 0.125, 56px, 72px);
+    property <length> title-size: clamp(min(root.block-h * 0.098, root.right-w * 0.114), 18px, 58px);
+    property <string> subtitle: root.artist == "" ? root.album :
+        root.album == "" ? root.artist : root.artist + "  ·  " + root.album;
 
     init => { Focus.media-art = root.art-shown; }
     changed art-shown => { Focus.media-art = root.art-shown; }
 
-    VerticalLayout {
-        padding-top: geo.page-pad * 1px;
-        padding-left: geo.page-pad * 1px;
-        padding-right: geo.page-pad * 1px;
-        padding-bottom: geo.bottom-pad * 1px;
-        spacing: (geo.tiny ? 3 : 4) * 1px;
-
+    if root.art-shown: Rectangle {
+        x: root.start-x;
+        y: root.center-y - self.height / 2;
+        width: root.art;
+        height: self.width;
+        border-radius: self.width * 0.062;
+        background: Theme.surface;
+        clip: true;
+        if !root.show-spectrum && root.has-artwork: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.artwork;
+            image-fit: cover;
+        }
+        if !root.show-spectrum && !root.has-artwork: Image {
+            width: parent.width * 0.29;
+            height: self.width;
+            colorize: Theme.icon-dim;
+            source: @image-url("icons/MusicNoteOutlined.svg");
+        }
+        if root.show-spectrum: Spectrum {
+            x: parent.width * 0.06;
+            y: parent.height * 0.12;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2 * self.y;
+            bands: root.bands;
+        }
         Rectangle {
-            vertical-stretch: 1;
-            HorizontalLayout {
-                spacing: geo.col-gap * 1px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    min-width: 120px;
-                    padding-top: geo.art-inset * 1px;
-                    padding-bottom: geo.art-inset * 1px;
-                    Rectangle { height: root.tabs-h; }
-                    VerticalLayout {
-                        alignment: center;
-                        vertical-stretch: 1;
-                        padding-left: geo.text-side-pad * 1px;
-                        padding-right: geo.two-col ? 0 : geo.text-side-pad * 1px;
-                        Text {
-                            text: root.track-title;
-                            color: Theme.text;
-                            font-size: geo.title-px * 1px;
-                            font-weight: 800;
-                            letter-spacing: 0.2px;
-                            overflow: elide;
-                        }
-                        if geo.two-col: Text {
-                            text: root.artist;
-                            color: Theme.text.with-alpha(0.9);
-                            font-size: geo.artist-px * 1px;
-                            overflow: elide;
-                        }
-                        if geo.two-col: Text {
-                            text: root.album;
-                            color: Theme.text.with-alpha(0.7);
-                            font-size: geo.album-px * 1px;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: geo.two-col ? root.app : root.artist;
-                            color: Theme.text.with-alpha(0.55);
-                            font-size: geo.app-px * 1px;
-                            overflow: elide;
-                        }
-                    }
-                }
-                if geo.two-col: Rectangle {
-                    width: geo.art-px * 1px;
-                    Rectangle {
-                        width: geo.art-px * 1px;
-                        height: geo.art-px * 1px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 34px;
-                        border-width: Focus.main(root.focus-base) ? 3px : 0;
-                        border-color: Theme.primary;
-                        clip: true;
-                        background: root.show-spectrum ? transparent : Theme.surface;
-                        if !root.show-spectrum && root.has-artwork: Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: root.artwork;
-                            image-fit: cover;
-                        }
-                        if !root.show-spectrum && !root.has-artwork: Text {
-                            text: MediaText.no-artwork;
-                            color: Theme.text.with-alpha(0.6);
-                            font-size: 12px;
-                        }
-                        if root.show-spectrum: Spectrum {
-                            x: max(8, round(geo.art-px * 0.06)) * 1px;
-                            y: self.x + (parent.height - 2 * self.x) * 0.075;
-                            width: parent.width - 2 * self.x;
-                            height: (parent.height - 2 * self.x) * 0.85;
-                            bands: root.bands;
-                        }
-                        TouchArea {
-                            clicked => {
-                                root.show-spectrum = !root.show-spectrum;
-                                root.spectrum-changed(root.show-spectrum);
-                            }
-                        }
-                    }
-                }
+            border-radius: parent.border-radius;
+            border-width: Focus.main(root.focus-base) ? 3px : 1px;
+            border-color: Focus.main(root.focus-base) ? Theme.primary : Theme.hairline;
+            background: art-touch.pressed ? Theme.lit-pressed : transparent;
+        }
+        art-touch := TouchArea {
+            clicked => {
+                root.show-spectrum = !root.show-spectrum;
+                root.spectrum-changed(root.show-spectrum);
             }
         }
+    }
 
-        VerticalLayout {
-            spacing: (geo.tiny ? 3 : 4) * 1px;
-            padding-bottom: geo.tiny ? 0 : 8px;
-            Transport {
-                focus-base: root.off;
-                playing: root.playing;
-                size: geo.ctrl-size * 1px;
-                gap: geo.ctrl-gap * 1px;
-                prev => { root.prev(); }
-                play-pause => { root.play-pause(); }
-                next => { root.next(); }
+    info := Rectangle {
+        x: root.start-x + root.art + root.gap;
+        y: root.center-y - root.block-h / 2;
+        width: root.right-w;
+        height: root.block-h;
+        property <length> available: progress-y - 4px;
+        property <length> progress-y: controls.y - root.seek-h - (root.compact ? 0px : self.height * 0.065);
+        property <length> source-size: clamp(self.height * 0.039, 14px, 22px);
+        property <length> sub-size: clamp(root.title-size * 0.51, 14px, 29px);
+        property <length> text-center: self.available * (root.compact ? 0.38 : 0.56);
+        if !root.compact && root.app != "": HorizontalLayout {
+            x: 0;
+            y: parent.available * 0.25 - self.height / 2;
+            width: parent.width;
+            height: info.source-size * 1.3;
+            spacing: 8px;
+            Image {
+                width: self.height;
+                height: info.source-size * 1.2;
+                colorize: Theme.text-secondary;
+                source: @image-url("icons/PhoneIphoneOutlined.svg");
             }
-            Progress {
-                focused: root.can-seek && Focus.main(root.off + 3);
-                progress: root.progress;
-                can-seek: root.can-seek;
-                total-ms: root.total-ms;
-                elapsed-ms: root.elapsed-ms;
-                bar-height: geo.progress-h * 1px;
-                seek(f) => { root.seek(f); }
+            Text {
+                text: root.app;
+                color: Theme.text-secondary;
+                font-size: info.source-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
             }
+        }
+        Text {
+            x: 0;
+            y: max(0px, info.text-center - self.height / 2);
+            width: parent.width;
+            text: root.track-title != "" ? root.track-title :
+                root.playing || root.subtitle != "" ? MediaText.now-playing : MediaText.not-playing;
+            color: Theme.text;
+            font-size: root.title-size;
+            font-weight: 700;
+            letter-spacing: -0.025 * root.title-size;
+            overflow: elide;
+        }
+        if info.available > 42px: Text {
+            x: 0;
+            y: min(info.available - self.height, info.text-center + root.title-size * 0.72);
+            width: parent.width;
+            text: root.subtitle;
+            color: Theme.text-secondary;
+            font-size: info.sub-size;
+            overflow: elide;
+        }
+        if root.total-ms > 0: Progress {
+            x: 0;
+            y: info.progress-y;
+            width: parent.width;
+            player: true;
+            focused: root.can-seek && Focus.main(root.off + 3);
+            progress: root.progress;
+            can-seek: root.can-seek;
+            total-ms: root.total-ms;
+            elapsed-ms: root.elapsed-ms;
+            target-height: root.seek-h;
+            bar-height: clamp(root.seek-h * 0.10, 4px, 8px);
+            seek(f) => { root.seek(f); }
+        }
+        controls := Transport {
+            x: 0;
+            y: parent.height * (root.compact ? 1 : 0.90) - root.control;
+            width: parent.width;
+            focus-base: root.off;
+            playing: root.playing;
+            size: root.control;
+            gap: min(root.control * 0.43, (root.right-w - 3 * root.control) / 2);
+            prev => { root.prev(); }
+            play-pause => { root.play-pause(); }
+            next => { root.next(); }
         }
     }
 }
@@ -289,13 +310,13 @@ export component MediaPage inherits Rectangle {
         h: root.height / 1px;
     }
 
-    background: Theme.background;
+    background: root.dab-shown ? Theme.background : transparent;
 
     if !root.dab-shown: PhonePlayer {
+        y: root.tabs-h;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - root.tabs-h;
         focus-base: root.base;
-        tabs-h: root.tabs-h;
         track-title: root.track-title;
         artist: root.artist;
         album: root.album;
@@ -326,8 +347,8 @@ export component MediaPage inherits Rectangle {
     }
     tabs := MediaTabs {
         visible: DabState.receiver;
-        room: geo.left-w * 1px;
-        x: geo.page-pad * 1px + max(0, geo.left-w * 1px - self.width) / 2;
-        y: (geo.page-pad + geo.art-inset) * 1px;
+        room: geo.inner-w * 1px;
+        x: (parent.width - self.width) / 2;
+        y: 2px;
     }
 }

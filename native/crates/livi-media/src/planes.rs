@@ -57,9 +57,15 @@ fn same_stream(codec: Option<VideoCodec>, data: &[u8], next: VideoCodec, atom: &
     codec == Some(next) && data == atom
 }
 
+fn single_decoder() -> bool {
+    livi_output_proto::video_decoders() == 1
+}
+
 #[derive(Default)]
 struct State {
     started: bool,
+    give_way: bool,
+    gave_way: bool,
     claiming: bool,
     codec: Option<VideoCodec>,
     codec_data: Vec<u8>,
@@ -133,6 +139,10 @@ impl MainPlane {
                 st.claiming = false;
                 st.started = true;
                 st.codec = Some(codec);
+                if single_decoder() && st.give_way {
+                    st.gave_way = true;
+                    return;
+                }
                 st.codec_data.clone()
             };
             plane.gst.create_player(plane.id, codec, &data);
@@ -158,17 +168,52 @@ impl MainPlane {
         self.comp.videoshow(self.tag, visible);
     }
 
+    pub fn give_way(&self, give: bool) {
+        if !single_decoder() {
+            return;
+        }
+        let create = {
+            let mut st = self.state();
+            st.give_way = give;
+            if !st.started || st.gave_way == give {
+                return;
+            }
+            st.gave_way = give;
+            (!give).then(|| (st.codec, st.codec_data.clone()))
+        };
+        match create {
+            Some((Some(codec), data)) => {
+                self.gst.create_player(self.id, codec, &data);
+                let _ = self.created.send(());
+            }
+            Some((None, _)) => {}
+            None => self.gst.stop(self.id),
+        }
+    }
+
     pub fn dispose(&self) {
         let started = {
             let mut st = self.state();
             st.claiming = false;
             st.generation += 1;
             st.codec = None;
+            st.gave_way = false;
             std::mem::take(&mut st.started)
         };
         self.comp.release(self.tag);
         if started {
             self.gst.stop(self.id);
+        }
+    }
+
+    pub fn refresh(&self) {
+        let create = {
+            let st = self.state();
+            (st.started && !st.gave_way).then(|| (st.codec, st.codec_data.clone()))
+        };
+        if let Some((Some(codec), data)) = create {
+            self.gst.create_player(self.id, codec, &data);
+            let _ = self.created.send(());
         }
     }
 }
@@ -374,6 +419,26 @@ impl ClusterPlanes {
         for i in 0..CLUSTER_SCREENS.len() {
             self.stop(i);
         }
+    }
+
+    pub fn refresh(&self) {
+        let jobs: Vec<(usize, VideoCodec, Vec<u8>)> = {
+            let st = self.state();
+            match st.codec {
+                Some(codec) => (0..CLUSTER_SCREENS.len())
+                    .filter(|&i| st.slots[i].started)
+                    .map(|i| (i, codec, st.codec_data.clone()))
+                    .collect(),
+                None => return,
+            }
+        };
+        if jobs.is_empty() {
+            return;
+        }
+        for (i, codec, data) in jobs {
+            self.gst.create_player(cluster_plane(i), codec, &data);
+        }
+        let _ = self.created.send(());
     }
 
     fn start(self: &Arc<Self>, i: usize) {

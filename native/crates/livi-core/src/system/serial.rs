@@ -70,7 +70,7 @@ fn speed(baud_rate: u32) -> Option<libc::speed_t> {
     })
 }
 
-fn raw_mode(file: &File, baud_rate: u32) -> io::Result<()> {
+pub(crate) fn raw_mode(file: &File, baud_rate: u32) -> io::Result<()> {
     let speed = speed(baud_rate).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -87,6 +87,7 @@ fn raw_mode(file: &File, baud_rate: u32) -> io::Result<()> {
         }
         libc::cfmakeraw(&mut t);
         t.c_cflag &= !libc::CRTSCTS;
+        t.c_cflag |= libc::CLOCAL | libc::CREAD;
         if libc::cfsetspeed(&mut t, speed) != 0 || libc::tcsetattr(fd, libc::TCSANOW, &t) != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -148,7 +149,11 @@ mod tests {
 
     #[test]
     fn the_rates_the_settings_offer_are_known() {
-        for rate in [4800, 9600, 19200, 38400, 57600, 115200] {
+        for rate in [4800, 9600, 19200, 38400, 57600, 115200, 230400] {
+            assert!(speed(rate).is_some(), "{rate}");
+        }
+        #[cfg(target_os = "linux")]
+        for rate in [460800, 921600] {
             assert!(speed(rate).is_some(), "{rate}");
         }
         assert_eq!(speed(12345), None);

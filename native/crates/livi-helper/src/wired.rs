@@ -23,7 +23,7 @@ use livi_helper_stack::mfi_async::SharedCoprocessor;
 use livi_helper_stack::state::HelperState;
 
 use crate::link::LinkPresence;
-use crate::short;
+use iap2_usbmux::short;
 
 fn announce_gone(bcast: &Broadcaster, serial: &str) {
     bcast.push_json(
@@ -364,10 +364,10 @@ async fn find_usb_iface(udid: String, found: tokio::sync::watch::Sender<Option<S
     eprintln!("[wired] {}: no USB network interface: {last}", short(&udid));
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 const AIRPLAY_NAME: &str = "LIVI";
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 #[derive(Clone)]
 pub struct Airplay {
     pub txt: Vec<String>,
@@ -427,7 +427,7 @@ async fn run_wired_session<S>(
         identity.bt_mac = mac;
     }
     let link = LinkConfig {
-        max_outgoing: 4,
+        max_outstanding: 4,
         control_version: 2,
         zero_ack: true,
         ..LinkConfig::default()
@@ -530,7 +530,7 @@ impl LocalNcm {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 pub(crate) fn announce(
     ifname: &str,
     address: std::net::Ipv6Addr,

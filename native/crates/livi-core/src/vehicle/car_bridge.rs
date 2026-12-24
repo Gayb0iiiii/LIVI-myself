@@ -103,11 +103,10 @@ fn nav(rows: &mut Rows, nav: &Navigation, language: Language) {
 }
 
 fn clock(epoch: f64) -> Option<String> {
-    let t = epoch as libc::time_t;
     // SAFETY: an all-zero tm is valid, localtime_r only writes into it.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are valid for the call.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+    if unsafe { libc::localtime_r(&(epoch as _), &mut tm) }.is_null() {
         return None;
     }
     Some(format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
@@ -235,14 +234,22 @@ pub async fn run(core: Arc<Core>, car_data: mpsc::UnboundedSender<Value>) {
     loop {
         let now = {
             let s = state.borrow_and_update();
-            (
-                s.now_playing.clone(),
-                s.navigation.clone(),
-                s.config.language.clone(),
-                s.config.display_brightness,
-            )
+            let same = seen.as_ref().is_some_and(|(np, nav, lang, b)| {
+                *np == s.now_playing
+                    && *nav == s.navigation
+                    && *lang == s.config.language
+                    && *b == s.config.display_brightness
+            });
+            (!same).then(|| {
+                (
+                    s.now_playing.clone(),
+                    s.navigation.clone(),
+                    s.config.language.clone(),
+                    s.config.display_brightness,
+                )
+            })
         };
-        if seen.as_ref() != Some(&now) {
+        if let Some(now) = now {
             let (np, navigation, language, brightness) = &now;
             let language = Language::of(language);
             rows.set("name", "LIVI");

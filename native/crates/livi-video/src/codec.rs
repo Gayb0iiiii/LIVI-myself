@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 //! Which parser, decoder and caps a codec gets. The candidates come out best
-//! first; the caller takes the first one the GStreamer registry knows.
+//! first. The caller takes the first one the GStreamer registry knows.
 
 use core::ffi::CStr;
 
@@ -135,7 +135,13 @@ pub fn sink_chain(sink_override: Option<&str>) -> String {
         let _ = sink_override;
         "glimagesink name=sink sync=false qos=false".to_owned()
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
+    #[cfg(livi_os)]
+    {
+        let _ = sink_override;
+        "appsink name=sink sync=false max-buffers=1 drop=true caps=video/x-raw,format=NV12"
+            .to_owned()
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "android", livi_os)))]
     {
         format!("{} name=sink sync=false", desktop_sink(sink_override))
     }
