@@ -11,28 +11,27 @@ export component Switch inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled();
 
-    width: 58px;
-    height: 38px;
+    width: Metrics.switch-w;
+    height: Metrics.tool-size;
 
     Rectangle {
-        x: 12px;
-        y: 12px;
-        width: 34px;
-        height: 14px;
-        border-radius: 7px;
-        background: root.checked ? Theme.primary.with-alpha(0.5) : (Theme.dark ? #ffffff4d : #00000061);
-    }
-    Rectangle {
-        x: root.checked ? 29px : 9px;
-        y: 9px;
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
-        background: root.checked ? Theme.primary : (Theme.dark ? #e0e0e0 : #ffffff);
-        drop-shadow-blur: 2px;
-        drop-shadow-offset-y: 1px;
-        drop-shadow-color: #00000066;
-        animate x { duration: 150ms; easing: ease-out; }
+        width: Metrics.switch-w;
+        height: Metrics.switch-h;
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.primary : (Theme.dark ? #626b79 : #78818d);
+        animate background { duration: Theme.reduced-motion ? 0ms : 150ms; }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            y: 3px;
+            width: parent.height - 6px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: #ffffff;
+            drop-shadow-blur: 3px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #00000033;
+            animate x { duration: Theme.reduced-motion ? 0ms : 150ms; easing: ease-out; }
+        }
     }
     TouchArea {
         enabled: root.enabled;
@@ -42,6 +41,54 @@ export component Switch inherits Rectangle {
 
 export global SliderGrab {
     in-out property <bool> held;
+}
+
+// A touch beginning on a slider can still be a vertical scroll. Wait until
+// the axis is known before changing a live setting or taking the gesture.
+export component SliderTouch inherits TouchArea {
+    callback preview(float);
+    callback commit(float);
+    out property <bool> dragging;
+    property <bool> pending;
+    property <length> start-x;
+    property <length> start-y;
+    property <length> slop: 6px;
+    property <float> fraction: clamp(self.mouse-x / max(1px, self.width), 0, 1);
+
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            self.start-x = self.mouse-x;
+            self.start-y = self.mouse-y;
+            self.pending = true;
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            let tap = self.pending && abs(self.mouse-x - self.start-x) < self.slop && abs(self.mouse-y - self.start-y) < self.slop;
+            let accept = e.kind == PointerEventKind.up && (self.dragging || tap);
+            self.pending = false;
+            if (self.dragging) {
+                self.dragging = false;
+                SliderGrab.held = false;
+            }
+            if (accept) {
+                self.commit(self.fraction);
+            }
+        }
+    }
+    moved => {
+        if (self.pending) {
+            let dx = abs(self.mouse-x - self.start-x);
+            let dy = abs(self.mouse-y - self.start-y);
+            if (max(dx, dy) >= self.slop) {
+                self.pending = false;
+                if (dx > dy) {
+                    self.dragging = true;
+                    SliderGrab.held = true;
+                }
+            }
+        }
+        if (self.dragging) {
+            self.preview(self.fraction);
+        }
+    }
 }
 
 export component Slider inherits Rectangle {
@@ -56,17 +103,19 @@ export component Slider inherits Rectangle {
     callback moved(float);
     callback released(float);
 
-    property <bool> dragging;
+    property <bool> dragging: touch.dragging;
     property <float> drag-level;
     property <float> shown: dragging ? drag-level : level;
     property <length> pill: root.small ? Metrics.pill-h-small : Metrics.pill-h;
     property <length> fill: self.width * clamp(root.shown, 0, 1);
     property <length> gap: root.pill * 0.36;
+    // The night accent is pale. Keep the value readable on bright fills.
+    property <color> ink: (root.tint.red * 0.299 + root.tint.green * 0.587 + root.tint.blue * 0.114) > 145 ? #11151c : #ffffff;
     property <bool> inside: root.fill >= label.preferred-width + 2 * root.gap;
     property <bool> lit: root.focused || root.dragging || touch.has-hover;
     property <bool> active: Focus.editing && root.focused;
 
-    min-height: root.pill;
+    min-height: max(root.pill, Metrics.tool-size);
     horizontal-stretch: 1;
 
     Rectangle {
@@ -74,7 +123,7 @@ export component Slider inherits Rectangle {
         height: root.pill;
         border-radius: root.pill / 2;
         background: root.tint.with-alpha(Theme.dark ? 0.26 : 0.18);
-        drop-shadow-blur: root.lit ? 8px : 4px;
+        drop-shadow-blur: root.lit ? 4px : 0px;
         drop-shadow-color: root.tint.with-alpha(root.lit ? 0.35 : 0.18);
     }
     Rectangle {
@@ -85,7 +134,7 @@ export component Slider inherits Rectangle {
         border-radius: self.width / 2;
         background: root.active ? Theme.text.with-alpha(0.2) : root.tint.with-alpha(0.3);
         opacity: root.focused ? 1 : 0;
-        animate opacity, background { duration: 140ms; }
+        animate opacity, background { duration: Theme.reduced-motion ? 0ms : 140ms; }
     }
     Rectangle {
         x: 0;
@@ -101,38 +150,22 @@ export component Slider inherits Rectangle {
         width: root.pill * 0.5;
         height: root.pill * 0.5;
         source: root.icon;
-        colorize: #ffffff;
+        colorize: root.fill >= root.pill ? root.ink : Theme.text;
     }
     label := Text {
         x: root.inside ? root.fill - self.width - root.gap : root.fill + root.gap;
         y: (parent.height - self.height) / 2;
         text: root.text;
         font-size: root.small ? Metrics.pill-font-small : Metrics.pill-font;
-        font-weight: 900;
-        color: root.inside ? #ffffff : Theme.text;
+        font-weight: 600;
+        color: root.inside ? root.ink : Theme.text;
     }
-    touch := TouchArea {
+    touch := SliderTouch {
         enabled: root.enabled;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                root.dragging = true;
-                SliderGrab.held = true;
-                root.drag-level = clamp(self.mouse-x / self.width, 0, 1);
-                root.moved(root.drag-level);
-            } else if (e.kind == PointerEventKind.up && root.dragging) {
-                root.dragging = false;
-                SliderGrab.held = false;
-                root.released(clamp(self.mouse-x / self.width, 0, 1));
-            } else if (e.kind == PointerEventKind.cancel) {
-                root.dragging = false;
-                SliderGrab.held = false;
-            }
+        preview(v) => {
+            root.drag-level = v;
+            root.moved(v);
         }
-        moved => {
-            if (root.dragging) {
-                root.drag-level = clamp(self.mouse-x / self.width, 0, 1);
-                root.moved(root.drag-level);
-            }
-        }
+        commit(v) => { root.released(v); }
     }
 }

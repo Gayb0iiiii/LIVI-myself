@@ -3,10 +3,107 @@
 // Additional terms: see NOTICE
 
 import { Theme } from "theme.slint";
+import { Focus } from "focus.slint";
 import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
 import { VideoControls } from "video_controls.slint";
 
 export enum TouchPhase { down, move, up, cancel }
+
+export global ProjectionState {
+    in property <string> label: "CarPlay";
+    in property <string> title: "Connect your iPhone";
+    in property <string> detail: "Plug in via USB to start CarPlay.";
+    in property <string> devices: "Devices";
+}
+
+component ConnectionPrompt inherits Rectangle {
+    in property <bool> starting;
+    callback open-devices();
+
+    property <float> scale-factor: clamp(min(root.width / 1080px, root.height / 600px), 0.5, 1.25);
+    property <length> symbol: root.height >= 230px ? 104px * root.scale-factor : 0px;
+    property <length> gap: root.height < 230px ? 10px : 42px * root.scale-factor;
+    property <length> title-size: min(48px * root.scale-factor, root.width / 12);
+    property <length> body-size: clamp(min(25px * root.scale-factor, root.width / 16), 14px, 30px);
+
+    VerticalLayout {
+        alignment: center;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-bottom: root.height > 420px ? root.height * 0.08 : 0px;
+        Rectangle {
+            height: root.symbol > 0px ? root.symbol + root.gap : 0px;
+            if root.symbol > 0px: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 0px;
+                width: root.symbol * 0.65;
+                height: root.symbol;
+                border-radius: root.symbol * 0.17;
+                border-width: root.symbol * 0.073;
+                border-color: Theme.text-secondary;
+                opacity: root.starting && !Theme.reduced-motion
+                    ? 0.8 + 0.2 * sin(animation-tick() / 1600ms * 360deg) : 1;
+                for at in [0.1, 0.84]: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: root.symbol * at;
+                    width: root.symbol * 0.2;
+                    height: root.symbol * 0.055;
+                    border-radius: self.height / 2;
+                    background: Theme.text-secondary;
+                }
+            }
+        }
+        Text {
+            text: ProjectionState.title;
+            color: Theme.text;
+            font-size: root.title-size;
+            font-weight: 700;
+            letter-spacing: -0.02 * root.title-size;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            height: root.title-size * 1.35;
+        }
+        Text {
+            text: ProjectionState.detail;
+            color: Theme.text-secondary;
+            font-size: root.body-size;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            height: root.body-size * 1.85;
+        }
+        Rectangle { height: root.gap; }
+        Rectangle {
+            height: clamp(72px * root.scale-factor, 56px, 88px);
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: min(parent.width, max(158px, 226px * root.scale-factor, caption.preferred-width + 48px));
+                height: parent.height;
+                accessible-role: button;
+                accessible-label: ProjectionState.devices;
+                accessible-action-default => { root.open-devices(); }
+                border-radius: self.height / 2;
+                border-color: Theme.primary;
+                border-width: Focus.main(0) ? 4px : 0px;
+                background: devices-touch.pressed ? Theme.text-secondary : Theme.text;
+                animate background { duration: Theme.reduced-motion ? 0ms : 100ms; }
+                caption := Text {
+                    text: ProjectionState.devices;
+                    color: Theme.background;
+                    font-size: max(18px, 24px * root.scale-factor);
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                devices-touch := TouchArea {
+                    clicked => { root.open-devices(); }
+                }
+            }
+        }
+    }
+}
 
 export component ProjectionPage inherits Rectangle {
     in property <int> stream-width: 1280;
@@ -15,7 +112,6 @@ export component ProjectionPage inherits Rectangle {
     in property <bool> waiting;
     in property <MaskData> mask;
     in property <ViewArea> view-area;
-    in property <image> idle-icon;
     in property <bool> video-shown;
     in property <bool> video-playing;
     in property <float> video-elapsed-ms;
@@ -30,6 +126,7 @@ export component ProjectionPage inherits Rectangle {
     callback video-seek(float);
     callback video-close();
     callback mirror-leave();
+    callback open-devices();
 
     background: root.streaming ? transparent : Theme.background;
 
@@ -82,6 +179,7 @@ export component ProjectionPage inherits Rectangle {
         elapsed-ms: root.video-elapsed-ms;
         total-ms: root.video-total-ms;
         can-seek: root.video-can-seek;
+        mirrored: root.mirrored && !root.video-shown;
         shown <=> root.mirror-shown;
         idle <=> root.mirror-idle;
         play-pause => { root.video-play-pause(); }
@@ -95,11 +193,10 @@ export component ProjectionPage inherits Rectangle {
         }
     }
 
-    if !root.streaming: Image {
-        source: root.idle-icon;
-        width: min(root.width, root.height) * 0.15;
-        height: self.width;
-        colorize: Theme.text-secondary;
-        opacity: root.waiting ? 0.6 + 0.4 * sin(animation-tick() / 1600ms * 360deg) : 1;
+    if !root.streaming: ConnectionPrompt {
+        width: root.width;
+        height: root.height;
+        starting: root.waiting && !root.mirrored;
+        open-devices => { root.open-devices(); }
     }
 }

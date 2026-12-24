@@ -1,5 +1,13 @@
 {
   "carplay": {
+    "airplayConnected": "AirPlay підключено",
+    "starting": "Запуск {{service}}",
+    "waiting": "Очікування відео…",
+    "connectPhone": "Підключіть телефон",
+    "wireless": "Виберіть спарений телефон або підключіть через USB.",
+    "phoneUsb": "Для CarPlay чи Android Auto використовуйте USB.",
+    "connectIphone": "Підключіть iPhone",
+    "iphoneUsb": "Підключіть через USB, щоб запустити CarPlay.",
     "dongle": "Адаптер",
     "phone": "Телефон"
   },
@@ -23,7 +31,6 @@
     "wifiCountry": "Країна Wi-Fi",
     "wifiInterface": "Інтерфейс Wi-Fi",
     "btAdapter": "Інтерфейс Bluetooth",
-    "dongleSwitchedOff": "LIVI Link (вимкнено)",
     "wifiDedicatedInterface": "Виділений інтерфейс",
     "wifiLinkSpeed": "Швидкість з'єднання",
     "wifiLinkDown": "З'єднання ↓",
@@ -32,7 +39,6 @@
     "wirelessCpEnabled": "Бездротовий CarPlay",
     "airplayEnabled": "AirPlay",
     "mfi": "MFi",
-    "i2cBus": "Шина I2C",
     "mfiPowerGpio": "Пін живлення",
     "mfiCertificate": "Сертифікат",
     "mfiIdentity": "Ключ",
@@ -40,14 +46,14 @@
     "mfiFiles3": "Файли, 3.0 (P-256)",
     "mfiFiles2": "Файли, 2.0 (RSA)",
     "mfiChip": "Співпроцесор",
+    "mfiNoChip": "Співпроцесор не знайдено",
     "gps": "GPS",
     "autoSwitchOnReverse": "Автоматично на задній передачі",
     "telemetry": "Телеметрія",
     "dashboard": "Дашборд",
     "dashboardLayouts": "Дашборди",
-    "layout_livi_strip": "Карта з інформаційною смугою",
+    "layout_livi_strip": "Карта з панеллю приладів",
     "layout_livi_navMini": "Прилади з покроковою навігацією",
-    "layout_livi_navFull": "Прилади з покроковою навігацією (розширено)",
     "layout_livi_clusterFull": "Прилади з картою",
     "layout_livi_clusterOnly": "Карта",
     "fftDelay": "Затримка FFT",
@@ -67,6 +73,8 @@
     "cycleSession": "Перемкнути сесію",
     "clusterLayout": "Макет щитка",
     "clusterView": "Вигляд щитка",
+    "zoomIn": "Збільшити карту",
+    "zoomOut": "Зменшити карту",
     "playPause": "Відтворення/Пауза",
     "play": "Відтворити",
     "pause": "Пауза",
@@ -203,6 +211,8 @@
     "displayBrightness": "Яскравість дисплея",
     "displayBrightnessAuto": "Автояскравість",
     "darkMode": "Темний режим",
+    "reduceTransparency": "Зменшити прозорість",
+    "reduceMotion": "Зменшити рух",
     "overlayMessages": "Накладені повідомлення",
     "phoneAppearance": "Вигляд телефону",
     "phoneAppearanceAuto": "Авто",
@@ -225,6 +235,7 @@
     "remove": "Видалити",
     "import": "Імпорт",
     "reset": "Скинути",
+    "apply": "Застосувати",
     "system": "Система",
     "about": "Про програму",
     "softwareUpdate": "Оновлення програмного забезпечення",
@@ -288,6 +299,18 @@
     "gpsRatingWeak": "слабко",
     "gpsRatingPoor": "незадовільно",
     "gpsHwInfo": "Апаратна інформація",
+    "audioInfo": "Інформація",
+    "audioCodec": "Кодек",
+    "audioSampleRate": "Частота дискретизації",
+    "audioBitDepth": "Розрядність",
+    "audioBitDepthVariable": "Змінна",
+    "audioChannels": "Канали",
+    "audioStream": "Потік",
+    "audioBuffered": "Буферизований",
+    "audioRealtime": "Реального часу",
+    "audioBuffer": "Буфер",
+    "audioTarget": "Ціль",
+    "audioLatency": "Затримка виводу",
     "gpsNoHwInfo": "Ще немає даних",
     "gpsAntennaStatus": "Антена",
     "gpsAntennaPower": "Живлення антени",
@@ -321,7 +344,8 @@
     "fm": "FM",
     "fmDeemphasis": "Деемфазис",
     "fmDeemphasis50": "50 мкс (Європа)",
-    "fmDeemphasis75": "75 мкс (Америка, Корея)"
+    "fmDeemphasis75": "75 мкс (Америка, Корея)",
+    "pairingEnabled": "Дозволити підключення"
   },
   "softwareUpdate": {
     "channelNightly": "Nightly",
@@ -345,7 +369,8 @@
     "installing": "Встановлення",
     "relaunching": "Перезапуск",
     "error": "Помилка",
-    "starting": "Запуск…"
+    "starting": "Запуск…",
+    "aborted": "Скасовано користувачем"
   },
   "media": {
     "source": "Джерело",
@@ -358,6 +383,8 @@
     "noStations": "Станцій ще немає, шукайте в Налаштування > Загальні > DAB+",
     "hideStation": "Приховати станцію",
     "showStation": "Показати станцію",
+    "nowPlaying": "Зараз грає",
+    "notPlaying": "Нічого не відтворюється",
     "noArtwork": "Немає обкладинки"
   },
   "camera": {
@@ -409,5 +436,12 @@
     "changeHighway": "Зміна автомагістралі",
     "changeHighwayLeft": "Зміна автомагістралі (ліворуч)",
     "changeHighwayRight": "Зміна автомагістралі (праворуч)"
+  },
+  "interaction": {
+    "pairingTitle": "Запит на підключення",
+    "pairingMessage": "{{name}} хоче підключитися",
+    "pairingHint": "Підключайте, лише якщо телефон показує той самий код",
+    "pair": "Підключити",
+    "decline": "Відхилити"
   }
 }

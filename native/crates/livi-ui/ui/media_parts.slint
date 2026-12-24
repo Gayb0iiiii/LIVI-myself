@@ -13,7 +13,9 @@ export global MediaText {
     in property <string> fm-source: "FM";
     in property <string> no-stations: "No stations yet";
     in property <string> no-fm-stations: "No stations yet";
-    in property <string> no-artwork: "No Artwork";
+    in property <string> not-playing: "Not Playing";
+    in property <string> now-playing: "Now Playing";
+    in property <image> backdrop;
 }
 
 export global Press {
@@ -30,7 +32,10 @@ export component RoundButton inherits Rectangle {
     in property <length> size;
     in property <length> icon-size;
     in property <image> icon;
-    in property <color> icon-color: Theme.text;
+    in property <bool> prominent;
+    in property <bool> plain;
+    in property <string> label;
+    in property <color> icon-color: prominent ? Theme.background : Theme.text;
     callback clicked();
 
     property <bool> down: touch.pressed || root.flash || root.pressed;
@@ -39,16 +44,21 @@ export component RoundButton inherits Rectangle {
     width: size;
     height: size;
     opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     Rectangle {
-        property <float> s: root.down && !root.focused ? 0.94 : 1;
+        property <float> s: root.down && !root.focused && !Theme.reduced-motion ? 0.94 : 1;
         width: root.size * s;
         height: root.size * s;
         border-radius: self.width / 2;
-        background: root.hover || root.down || root.focused ? Theme.button-active : Theme.button;
-        animate width, height { duration: 110ms; easing: ease; }
+        background: root.prominent ? Theme.text
+            : root.hover || root.down || root.focused ? Theme.button-active
+            : root.plain ? transparent : Theme.button;
+        animate width, height { duration: Theme.reduced-motion ? 0ms : 110ms; easing: ease; }
         Rectangle {
             border-radius: parent.width / 2;
-            border-width: root.focused ? 3px : root.down ? 4px : root.hover ? 2px : 0;
+            border-width: root.focused ? 3px : root.down || root.hover ? 2px : 0;
             border-color: Theme.primary;
         }
         Image {
@@ -131,7 +141,8 @@ component SourceTab inherits Rectangle {
     in property <float> pad: 1;
     in property <float> font: 1;
     callback picked();
-    height: label-text.preferred-height + 12px * root.pad;
+    height: max(label-text.preferred-height + 12px * root.pad, Theme.wide ? 56px : 34px);
+    background: root.on ? Theme.button-active : transparent;
     width: label-text.preferred-width + 40px * root.pad;
     border-radius: self.height / 2;
     border-width: root.focused ? 3px : 0;
@@ -179,7 +190,7 @@ export component SourceTabs inherits Rectangle {
         width: row.preferred-width;
         height: row.preferred-height;
         border-radius: self.height / 2;
-        background: #ffffff14;
+        background: Theme.dark ? #ffffff14 : #00000012;
         row := HorizontalLayout {
             padding-left: 8px * root.pad;
             padding-right: 8px * root.pad;
@@ -270,25 +281,31 @@ export component Transport inherits Rectangle {
         RoundButton {
             focused: Focus.main(root.focus-base);
             flash: Press.prev;
+            label: "Previous track";
+            plain: true;
             size: root.size;
-            icon-size: round(root.size * 0.46 / 1px) * 1px;
-            icon: @image-url("icons/SkipPrevious.svg");
+            icon-size: round(root.size * 0.55 / 1px) * 1px;
+            icon: @image-url("icons/PlayerPrevious.svg");
             clicked => { root.prev(); }
         }
         RoundButton {
             focused: Focus.main(root.focus-base + 1);
             flash: Press.play;
+            label: root.playing ? "Pause" : "Play";
+            prominent: true;
             size: root.size;
-            icon-size: round(root.size * 0.46 / 1px) * 1px;
+            icon-size: round(root.size * 0.55 / 1px) * 1px;
             icon: root.playing ? @image-url("icons/Pause.svg") : @image-url("icons/PlayArrow.svg");
             clicked => { root.play-pause(); }
         }
         RoundButton {
             focused: Focus.main(root.focus-base + 2);
             flash: Press.next;
+            label: "Next track";
+            plain: true;
             size: root.size;
-            icon-size: round(root.size * 0.46 / 1px) * 1px;
-            icon: @image-url("icons/SkipNext.svg");
+            icon-size: round(root.size * 0.55 / 1px) * 1px;
+            icon: @image-url("icons/PlayerNext.svg");
             clicked => { root.next(); }
         }
     }

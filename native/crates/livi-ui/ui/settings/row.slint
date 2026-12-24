@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "../theme.slint";
+import { Theme } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { Switch, Slider } from "controls.slint";
 import { RowButton, ToolButton } from "actions.slint";
@@ -75,14 +75,15 @@ export component RowFrame inherits Rectangle {
     in property <image> badge-logo;
     out property <bool> active: touch.pressed || touch.has-hover || root.focused;
     out property <bool> lit: root.active && (root.clickable || root.focused);
+    property <bool> has-leading: root.has-icon || root.has-badge;
     callback clicked();
 
     height: Metrics.row-h;
     background: Theme.paper;
-    border-top-left-radius: root.first ? 10px : 0;
-    border-top-right-radius: root.first ? 10px : 0;
-    border-bottom-left-radius: root.last ? 10px : 0;
-    border-bottom-right-radius: root.last ? 10px : 0;
+    border-top-left-radius: root.first ? Metrics.group-radius : 0;
+    border-top-right-radius: root.first ? Metrics.group-radius : 0;
+    border-bottom-left-radius: root.last ? Metrics.group-radius : 0;
+    border-bottom-right-radius: root.last ? Metrics.group-radius : 0;
     opacity: root.enabled ? 1 : 0.45;
 
     Rectangle {
@@ -91,7 +92,7 @@ export component RowFrame inherits Rectangle {
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;
         border-bottom-right-radius: root.border-bottom-right-radius;
-        animate background { duration: 120ms; }
+        animate background { duration: Theme.reduced-motion ? 0ms : 100ms; }
     }
 
     if root.focused: Rectangle {
@@ -112,7 +113,7 @@ export component RowFrame inherits Rectangle {
         padding-left: Metrics.row-pad;
         padding-right: Metrics.row-pad;
         spacing: Metrics.row-gap;
-        Rectangle {
+        if root.has-leading: Rectangle {
             width: Metrics.row-icon;
             opacity: root.dimmed ? 0.45 : 1;
             if root.has-icon: Image {
@@ -132,12 +133,10 @@ export component RowFrame inherits Rectangle {
         HorizontalLayout {
             horizontal-stretch: 1;
             opacity: root.dimmed ? 0.45 : 1;
-            padding-left: Metrics.row-pad;
-            padding-right: Metrics.row-pad;
             Text {
                 text: root.label;
-                color: root.alert ? #f44336 : Theme.text.with-alpha(0.92);
-                font-size: Metrics.row-font + 1px;
+                color: root.alert ? (Theme.dark ? #ff827c : #b72520) : Theme.text;
+                font-size: Metrics.row-font;
                 font-weight: 500;
                 vertical-alignment: center;
                 overflow: elide;
@@ -147,9 +146,9 @@ export component RowFrame inherits Rectangle {
     }
 
     if !root.last: Rectangle {
-        x: Metrics.row-inset;
+        x: root.has-leading ? Metrics.row-inset : Metrics.row-pad;
         y: parent.height - 1px;
-        width: parent.width - Metrics.row-inset;
+        width: parent.width - self.x;
         height: 1px;
         background: Theme.hairline;
     }
@@ -163,8 +162,8 @@ export component Chevron inherits Rectangle {
         width: Metrics.icon-px * 0.7;
         height: Metrics.icon-px * 0.7;
         source: @image-url("../icons/ArrowForwardIosOutlined.svg");
-        colorize: root.active ? Theme.primary : Theme.text.with-alpha(0.3);
-        animate x { duration: 200ms; easing: ease-out; }
+        colorize: root.active ? Theme.primary : Theme.text-secondary;
+        animate x { duration: Theme.reduced-motion ? 0ms : 140ms; easing: ease-out; }
     }
 }
 
@@ -191,9 +190,11 @@ export component SettingsRow inherits RowFrame {
     dimmed: root.data.dimmed;
     alert: root.data.alert;
     enabled: root.data.kind == RowKind.button || root.data.kind == RowKind.device || root.data.enabled;
-    clickable: root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom || root.data.kind == RowKind.key-binding || root.data.kind == RowKind.pick || (root.data.kind == RowKind.device && root.data.enabled);
+    clickable: root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom || root.data.kind == RowKind.toggle || root.data.kind == RowKind.key-binding || root.data.kind == RowKind.pick || (root.data.kind == RowKind.device && root.data.enabled);
     clicked => {
-        if (root.data.kind == RowKind.key-binding) {
+        if (root.data.kind == RowKind.toggle) {
+            root.toggle();
+        } else if (root.data.kind == RowKind.key-binding) {
             root.capture();
         } else if (root.data.kind == RowKind.device || root.data.kind == RowKind.pick) {
             root.press();
@@ -203,6 +204,7 @@ export component SettingsRow inherits RowFrame {
     }
 
     if root.data.kind == RowKind.button: RowButton {
+        in-row: true;
         y: (parent.height - self.height) / 2;
         text: root.data.button;
         outlined: root.data.outlined;
@@ -222,13 +224,13 @@ export component SettingsRow inherits RowFrame {
     }
     if root.data.value != "" && root.data.kind != RowKind.slider: Text {
         text: root.data.value;
-        color: Theme.text;
-        font-family: root.data.mono ? "monospace" : "Roboto";
+        color: Theme.text-secondary;
+        font-family: root.data.mono ? "monospace" : "Inter";
         font-size: Metrics.row-font;
         vertical-alignment: center;
         horizontal-alignment: right;
         overflow: elide;
-        max-width: Ui.width * 0.3;
+        max-width: root.width * (root.data.kind == RowKind.info ? 0.54 : 0.36);
     }
     if root.data.has-swatch: Rectangle {
         y: (parent.height - self.height) / 2;
@@ -241,13 +243,13 @@ export component SettingsRow inherits RowFrame {
     }
     if root.data.kind == RowKind.toggle: Switch {
         y: (parent.height - self.height) / 2;
+        // The row owns the hit area, including this visual switch.
         checked: root.data.checked;
-        enabled: root.data.enabled;
-        toggled => { root.toggle(); }
+        enabled: false;
     }
     if root.data.kind == RowKind.device: HorizontalLayout {
         opacity: root.data.dimmed ? 0.45 : 1;
-        spacing: Metrics.row-pad;
+        spacing: Metrics.compact ? 3px : 12px;
         horizontal-stretch: 0;
         Rectangle {
             width: 26px;
@@ -280,13 +282,13 @@ export component SettingsRow inherits RowFrame {
     }
     if root.data.tools.length > 0: HorizontalLayout {
         horizontal-stretch: 0;
-        spacing: 2px;
+        spacing: Metrics.compact ? 3px : 8px;
         for t[j] in root.data.tools: Rectangle {
-            width: t.switch ? 58px : Metrics.icon-px + 4px + (Ui.width < 600px ? 4px : 12px);
+            width: t.switch ? Metrics.switch-w + 8px : Metrics.tool-size;
             if t.switch: Rectangle {
                 y: (parent.height - self.height) / 2;
-                height: 38px;
-                border-radius: 19px;
+                height: Metrics.tool-size;
+                border-radius: self.height / 2;
                 border-width: root.focus-tool == j ? 2px : 0;
                 border-color: Theme.primary;
                 Switch {

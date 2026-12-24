@@ -4,15 +4,105 @@
 
 use std::collections::BTreeSet;
 
-use livi_core_proto::state::{Front, Protocol, State, VideoPlayback};
+use livi_core_proto::state::{DeviceStatus, Front, Protocol, State, VideoPlayback};
 use livi_ui_model::shell::{Look, look};
+use slint::ComponentHandle;
 
-use crate::PhoneState;
 use crate::dashboard_ui::{DashReader, DashView};
 use crate::media::{MediaReader, MediaView, Radios};
+use crate::{AppWindow, PhoneState, ProjectionState, settings_ui};
 use livi_ui_model::dashboard::screens::secondary;
 use livi_ui_model::mask::{Mask, Stream, mask};
 use livi_ui_model::overlay;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionInfo {
+    active: Option<Protocol>,
+    name: Option<String>,
+    android: bool,
+    wireless: bool,
+}
+
+impl ProjectionInfo {
+    fn read(state: &State) -> Self {
+        let active = state.sessions.active;
+        let name = state
+            .devices
+            .iter()
+            .find(|d| active.is_some() && d.status == DeviceStatus::Active && d.protocol == active)
+            .and_then(|d| d.name.as_deref().or(d.model.as_deref()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let android = state.config.wireless_aa_enabled
+            || state
+                .devices
+                .iter()
+                .any(|d| d.protocol == Some(Protocol::Androidauto));
+        Self {
+            active,
+            name,
+            android,
+            wireless: state.config.wireless_cp_enabled || state.config.wireless_aa_enabled,
+        }
+    }
+
+    fn labels(&self, t: &livi_ui_model::i18n::Strings) -> (String, String, String) {
+        let label = match self.active {
+            Some(Protocol::Androidauto) => "Android Auto".to_owned(),
+            Some(Protocol::Airplay) => "AirPlay".to_owned(),
+            None if self.android => t.t("carplay.phone", "Phone"),
+            _ => "CarPlay".to_owned(),
+        };
+        let (title, detail) = match self.active {
+            Some(Protocol::Airplay) => (
+                t.t("carplay.airplayConnected", "AirPlay connected"),
+                self.name.clone().unwrap_or_default(),
+            ),
+            Some(_) => (
+                t.with(
+                    "carplay.starting",
+                    "Starting {{service}}",
+                    &[("service", &label)],
+                ),
+                self.name
+                    .clone()
+                    .unwrap_or_else(|| t.t("carplay.waiting", "Waiting for video…")),
+            ),
+            None if self.wireless => (
+                if self.android {
+                    t.t("carplay.connectPhone", "Connect your phone")
+                } else {
+                    t.t("carplay.connectIphone", "Connect your iPhone")
+                },
+                t.t(
+                    "carplay.wireless",
+                    "Choose a paired phone or connect via USB.",
+                ),
+            ),
+            None if self.android => (
+                t.t("carplay.connectPhone", "Connect your phone"),
+                t.t("carplay.phoneUsb", "Use USB for CarPlay or Android Auto."),
+            ),
+            None => (
+                t.t("carplay.connectIphone", "Connect your iPhone"),
+                t.t("carplay.iphoneUsb", "Plug in via USB to start CarPlay."),
+            ),
+        };
+        (label, title, detail)
+    }
+
+    pub fn apply(self, ui: &AppWindow) {
+        let prompt = ui.global::<ProjectionState>();
+        settings_ui::with_strings(|t| {
+            let (label, title, detail) = self.labels(t);
+            prompt.set_label(label.into());
+            prompt.set_title(title.into());
+            prompt.set_detail(detail.into());
+            prompt.set_devices(t.t("settings.devices", "Devices").into());
+        });
+    }
+}
 
 pub enum Update {
     Media(MediaView),
@@ -22,14 +112,18 @@ pub enum Update {
     Secondary(Vec<livi_ui_model::dashboard::screens::Secondary>),
     Front(Front),
     Phone(PhoneState),
+    Projection(ProjectionInfo),
+    SourceName(String),
     Look(Look),
     Kiosk(bool),
+    Silent(bool),
     #[cfg(target_os = "macos")]
     Shape(u32, u32),
     Settings,
     Spectrum(Vec<f32>),
     Open(String),
-    Volume(f64),
+    Key(String),
+    Volume(livi_ui_model::overlay::Level),
     PhoneName(String),
     Camera(bool),
     MainMask(Option<Mask>),
@@ -38,6 +132,11 @@ pub enum Update {
     Video(Option<VideoPlayback>),
     Mirrored(bool),
     Held(bool),
+    ScreenMm(Option<(u32, u32)>),
+    Ask(
+        Option<livi_core_proto::state::Interaction>,
+        Box<livi_core_proto::state::Update>,
+    ),
 }
 
 #[derive(Default)]
@@ -45,8 +144,10 @@ pub struct Follow {
     media: MediaReader,
     front: Option<Front>,
     phone: Option<PhoneState>,
+    projection: Option<ProjectionInfo>,
     look: Option<Look>,
     kiosk: Option<bool>,
+    silent: Option<bool>,
     #[cfg(target_os = "macos")]
     shape: Option<(u32, u32)>,
     dash: DashReader,
@@ -61,6 +162,11 @@ pub struct Follow {
     video: Option<Option<VideoPlayback>>,
     mirrored: Option<bool>,
     held: Option<bool>,
+    screen_mm: Option<Option<(u32, u32)>>,
+    ask: Option<(
+        Option<livi_core_proto::state::Interaction>,
+        livi_core_proto::state::Update,
+    )>,
 }
 
 impl Follow {
@@ -110,6 +216,13 @@ impl Follow {
                 out.push(Update::Held(held));
             }
         }
+        if hit("interaction") || hit("update") {
+            let ask = (state.interaction.clone(), state.update.clone());
+            if self.ask.as_ref() != Some(&ask) {
+                out.push(Update::Ask(ask.0.clone(), Box::new(ask.1.clone())));
+                self.ask = Some(ask);
+            }
+        }
         if hit("front") {
             let front = state.front.main;
             if self.front != Some(front) {
@@ -133,6 +246,11 @@ impl Follow {
                 self.kiosk = Some(kiosk);
                 out.push(Update::Kiosk(kiosk));
             }
+            let silent = state.config.disable_audio_output;
+            if self.silent != Some(silent) {
+                self.silent = Some(silent);
+                out.push(Update::Silent(silent));
+            }
             #[cfg(target_os = "macos")]
             {
                 let size = |v: u32| (v > 0).then_some(v);
@@ -144,6 +262,27 @@ impl Follow {
                     self.shape = shape;
                     out.push(Update::Shape(w, h));
                 }
+            }
+        }
+        if hit("config") || hit("sessions") || hit("devices") {
+            let next = ProjectionInfo::read(state);
+            // Refresh a fallback source name without resetting the playback clock
+            // on battery, reception and other unrelated device updates.
+            if hit("devices")
+                && !hit("nowPlaying")
+                && !hit("sessions")
+                && self.projection.as_ref().and_then(|p| p.name.as_ref()) != next.name.as_ref()
+                && state
+                    .now_playing
+                    .app
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+            {
+                out.push(Update::SourceName(next.name.clone().unwrap_or_default()));
+            }
+            if hit("config") || self.projection.as_ref() != Some(&next) {
+                self.projection = Some(next.clone());
+                out.push(Update::Projection(next));
             }
         }
         if hit("videoPlayback") {
@@ -194,10 +333,16 @@ impl Follow {
             }
         }
         if hit("system") {
+            crate::clock::set_offset(state.system.utc_offset_minutes);
             let fonts = state.system.fonts.clone();
             if self.fonts.as_ref() != Some(&fonts) {
                 self.fonts = Some(fonts.clone());
                 out.push(Update::Fonts(fonts));
+            }
+            let mm = state.system.screen_mm;
+            if self.screen_mm != Some(mm) {
+                self.screen_mm = Some(mm);
+                out.push(Update::ScreenMm(mm));
             }
         }
         if hit("cameras") {
@@ -210,7 +355,7 @@ impl Follow {
         {
             out.push(Update::Settings);
         }
-        if hit("config")
+        if (hit("config") || hit("system"))
             && let Some(level) = self.volume.update(state)
         {
             out.push(Update::Volume(level));
@@ -237,6 +382,46 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn prompt_tracks_protocol_without_assuming_video_or_reusing_an_old_name() {
+        let t = livi_ui_model::i18n::Strings::new("en");
+        let mut state = State::default();
+        assert_eq!(
+            ProjectionInfo::read(&state).labels(&t).1,
+            "Connect your iPhone"
+        );
+        state
+            .refresh(
+                "devices",
+                &serde_json::json!([
+                    {"id":"1","name":"Phone 1","status":"active","protocol":"carplay"}
+                ]),
+            )
+            .unwrap();
+        state.sessions.active = Some(Protocol::Carplay);
+        assert_eq!(ProjectionInfo::read(&state).labels(&t).2, "Phone 1");
+        state.sessions.active = Some(Protocol::Airplay);
+        let (_, title, detail) = ProjectionInfo::read(&state).labels(&t);
+        assert_eq!(title, "AirPlay connected");
+        assert!(detail.is_empty());
+        state.sessions.active = Some(Protocol::Androidauto);
+        assert_eq!(
+            ProjectionInfo::read(&state).labels(&t).1,
+            "Starting Android Auto"
+        );
+        state.sessions.active = None;
+        state.config.wireless_cp_enabled = true;
+        assert_eq!(
+            ProjectionInfo::read(&state).labels(&t).2,
+            "Choose a paired phone or connect via USB."
+        );
+        state.config.wireless_aa_enabled = true;
+        assert_eq!(
+            ProjectionInfo::read(&state).labels(&t).1,
+            "Connect your phone"
+        );
+    }
 
     #[test]
     fn every_fixture_reads_into_the_typed_state() {

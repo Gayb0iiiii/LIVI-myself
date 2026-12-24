@@ -48,6 +48,9 @@ pub enum FromCore {
     OpenPage {
         path: String,
     },
+    Key {
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +89,10 @@ pub enum Action {
     },
     ConnectDevice {
         id: String,
+    },
+    AnswerPairing {
+        id: u32,
+        accept: bool,
     },
     NextDevice,
     SelectClusterLayout {
