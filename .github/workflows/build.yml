@@ -252,7 +252,7 @@ jobs:
           key: ${{ steps.cargo.outputs.key }}
 
       - name: Push badges to version branch
-        if: matrix.os == 'linux' && matrix.arch == 'x64' && (env.BUILD_BRANCH == 'main' || env.BUILD_BRANCH == 'dev')
+        if: github.repository == 'f-io/LIVI' && matrix.os == 'linux' && matrix.arch == 'x64' && (env.BUILD_BRANCH == 'main' || env.BUILD_BRANCH == 'dev')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

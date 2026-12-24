@@ -67,7 +67,7 @@ impl LinkPresence {
         self.changed.notify_waiters();
     }
 
-    fn set_present(&self, present: bool) {
+    pub(crate) fn set_present(&self, present: bool) {
         self.present.store(present, Ordering::SeqCst);
         self.changed.notify_waiters();
     }

@@ -9,7 +9,7 @@ pub(super) fn resolve_feed(nightly: bool, feed: Option<&str>, repo: Option<&str>
     let repo = repo
         .filter(|s| !s.is_empty())
         .or(option_env!("LIVI_UPDATE_REPO").filter(|s| !s.is_empty()))
-        .unwrap_or("f-io/LIVI");
+        .unwrap_or("Gayb0iiiii/LIVI-myself");
     let endpoint = if nightly { "tags/nightly" } else { "latest" };
     format!("https://api.github.com/repos/{repo}/releases/{endpoint}")
 }
@@ -22,7 +22,7 @@ mod tests {
     fn compiled_fork_owns_default_feed() {
         let repo = option_env!("LIVI_UPDATE_REPO")
             .filter(|s| !s.is_empty())
-            .unwrap_or("f-io/LIVI");
+            .unwrap_or("Gayb0iiiii/LIVI-myself");
         assert_eq!(
             resolve_feed(false, None, None),
             format!("https://api.github.com/repos/{repo}/releases/latest")

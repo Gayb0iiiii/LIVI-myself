@@ -8,6 +8,16 @@ LIVI is an open-source Apple CarPlay and Android Auto head unit built in Rust wi
 
 It runs on Linux desktops and embedded boards as well as on macOS and Android. A native zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio. Multitouch and D-Pad navigation are built in, and it works even on very small embedded and OEM displays.
 
+## Cruiser build
+
+This fork includes the native touchscreen layout, system statistics, and the fork updater.
+The [build instructions](#clone--build) produce the customised app. The upstream badges
+and installer below refer to the original LIVI project.
+
+For a head unit with a pre-existing local MFi service, see [wired setup](docs/EXTERNAL-MFI.md).
+The standard configuration still uses local files, I²C or LIVI Link. This app does not
+install the experimental AX520 radio service or change dongle firmware.
+
 ## Project Status
 
 ![Release](https://img.shields.io/github/v/release/f-io/LIVI?label=release)
@@ -366,8 +376,8 @@ On macOS, building needs Rust and the GStreamer framework (runtime and devel pkg
 
 ```bash
 # Git clone
-git clone --branch main --single-branch https://github.com/f-io/LIVI.git \
-  && cd LIVI
+git clone --branch main --single-branch https://github.com/Gayb0iiiii/LIVI-myself.git \
+  && cd LIVI-myself
 
 cd native
 
@@ -409,12 +419,10 @@ You are free to use, study, share, and modify LIVI. If you distribute it or a mo
 
 ## Personal forks and on-device updates
 
-The build workflow embeds its own GitHub repository as the update source using
-`LIVI_UPDATE_REPO`. Fork builds therefore check that fork's releases rather than
-silently replacing personal changes with upstream binaries. For local builds, set
-`LIVI_UPDATE_REPO=owner/repository` when building. Runtime `UPDATE_REPO` overrides
-this default; `UPDATE_FEED` takes priority over both. Without a build or runtime
-override, the source remains `f-io/LIVI`.
+Local builds default to `Gayb0iiiii/LIVI-myself`. The build workflow sets
+`LIVI_UPDATE_REPO` to the repository that runs it. A runtime `UPDATE_REPO` overrides
+the compiled source, and `UPDATE_FEED` takes priority over both. An update replaces
+the app with the chosen release. Check its commit before installing an older nightly.
 
 Use **Settings → Software Update** with a published release for the device's
 architecture. The nightly channel uses the fork's `nightly` tag. Upstream source

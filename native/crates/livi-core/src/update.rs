@@ -10,7 +10,7 @@ use livi_core_proto::state::{Release, Update, UpdatePhase};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::server::Core;
@@ -248,27 +248,75 @@ async fn install(downloaded: &Path) -> Result<PathBuf, String> {
     swapped.map(|()| app)
 }
 
+#[cfg(feature = "net")]
+#[derive(Debug)]
+enum DownloadEvent {
+    Progress(f64, f64),
+    Finished(Result<tempfile::TempPath, String>),
+}
+
+// Each attempt owns its queue. Dropping it cancels the worker and discards
+// even a completed download that raced with Abort, before a retry can start.
+#[cfg(feature = "net")]
+#[derive(Default)]
 struct Download {
-    stop: Option<oneshot::Sender<()>>,
+    events: Option<mpsc::UnboundedReceiver<DownloadEvent>>,
+}
+
+#[cfg(feature = "net")]
+impl Download {
+    fn begin(&mut self) -> mpsc::UnboundedSender<DownloadEvent> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.events = Some(rx);
+        tx
+    }
+
+    fn abort(&mut self) {
+        self.events = None;
+    }
+
+    async fn next(&mut self) -> DownloadEvent {
+        let Some(events) = &mut self.events else {
+            return std::future::pending().await;
+        };
+        let event = events
+            .recv()
+            .await
+            .unwrap_or_else(|| DownloadEvent::Finished(Err("Download worker stopped".into())));
+        if matches!(event, DownloadEvent::Finished(_)) {
+            self.events = None;
+        }
+        event
+    }
 }
 
 #[cfg(feature = "net")]
 async fn download(
     client: reqwest::Client,
     url: String,
-    file: PathBuf,
-    progress: mpsc::UnboundedSender<(f64, f64)>,
+    dir: PathBuf,
+    events: &mpsc::UnboundedSender<DownloadEvent>,
     size: Option<u64>,
     digest: Option<String>,
-) -> Result<(), String> {
+) -> Result<tempfile::TempPath, String> {
     let mut res = client.get(&url).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("download {}", res.status().as_u16()));
     }
     let total = res.content_length().unwrap_or(0) as f64;
-    let mut out = tokio::fs::File::create(&file)
-        .await
-        .map_err(|e| e.to_string())?;
+    // A unique, exclusively created file stays owned until install. Its guard
+    // removes partial data on cancellation, verification errors or shutdown.
+    let (file, path) = tokio::task::spawn_blocking(move || {
+        tempfile::Builder::new()
+            .prefix("livi-update-")
+            .suffix(PACKAGE)
+            .tempfile_in(dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?
+    .into_parts();
+    let mut out = tokio::fs::File::from_std(file);
     let mut received = 0.0;
     let mut bytes_received = 0_u64;
     let mut hash = Sha256::new();
@@ -283,7 +331,7 @@ async fn download(
         received += chunk.len() as f64;
         if told.elapsed() >= PROGRESS_EVERY {
             told = Instant::now();
-            let _ = progress.send((received, total));
+            let _ = events.send(DownloadEvent::Progress(received, total));
         }
     }
     if size.is_some_and(|size| bytes_received != size) {
@@ -302,8 +350,8 @@ async fn download(
     }
     out.flush().await.map_err(|e| e.to_string())?;
     out.sync_all().await.map_err(|e| e.to_string())?;
-    let _ = progress.send((received, total));
-    Ok(())
+    let _ = events.send(DownloadEvent::Progress(received, total));
+    Ok(path)
 }
 
 #[cfg(feature = "net")]
@@ -330,10 +378,8 @@ pub async fn run(
         None => std::env::temp_dir(),
     };
     let mut state = Update::default();
-    let mut running: Option<Download> = None;
-    let mut file: Option<PathBuf> = None;
-    let (progress_tx, mut progress) = mpsc::unbounded_channel();
-    let (done_tx, mut done) = mpsc::unbounded_channel::<Result<(), String>>();
+    let mut running = Download::default();
+    let mut file: Option<tempfile::TempPath> = None;
     loop {
         tokio::select! {
             ask = asks.recv() => match ask {
@@ -364,8 +410,6 @@ pub async fn run(
                         publish(&core, &state);
                         continue;
                     };
-                    let target =
-                        downloads.join(format!("livi-update-{}{PACKAGE}", std::process::id()));
                     state = Update {
                         latest: state.latest.take(),
                         checked: true,
@@ -373,41 +417,38 @@ pub async fn run(
                         ..Default::default()
                     };
                     publish(&core, &state);
-                    let (stop, stopped) = oneshot::channel::<()>();
-                    let (client, progress, done, path) =
-                        (client.clone(), progress_tx.clone(), done_tx.clone(), target.clone());
+                    let events = running.begin();
+                    let (client, dir) = (client.clone(), downloads.clone());
                     let size = state.latest.as_ref().and_then(|r| r.size);
                     let digest = state.latest.as_ref().and_then(|r| r.digest.clone());
                     tokio::spawn(async move {
-                        let result = tokio::select! {
-                            r = download(client, url, path, progress, size, digest) => r,
-                            _ = stopped => return,
-                        };
-                        let _ = done.send(result);
+                        tokio::select! {
+                            result = download(client, url, dir, &events, size, digest) => {
+                                let _ = events.send(DownloadEvent::Finished(result));
+                            }
+                            _ = events.closed() => {}
+                        }
                     });
-                    running = Some(Download { stop: Some(stop) });
-                    file = Some(target);
                 }
                 Some(UpdateAsk::Abort) => {
-                    if let Some(mut d) = running.take() {
-                        drop(d.stop.take());
-                    }
-                    if let Some(f) = file.take() {
-                        let _ = tokio::fs::remove_file(f).await;
-                    }
+                    running.abort();
+                    file = None;
                     state.phase = UpdatePhase::Error;
                     state.error = Some(livi_core_proto::state::UPDATE_ABORTED.into());
                     publish(&core, &state);
                 }
                 Some(UpdateAsk::Install) => {
-                    let Some(downloaded) = file.clone().filter(|_| state.phase == UpdatePhase::Ready) else {
+                    if state.phase != UpdatePhase::Ready {
+                        continue;
+                    }
+                    let Some(downloaded) = file.take() else {
                         continue;
                     };
                     state.phase = UpdatePhase::Installing;
                     publish(&core, &state);
                     let installed = match &installer {
                         Some(i) => {
-                            let (install, file) = (i.install.clone(), downloaded.clone());
+                            let (install, file) = (i.install.clone(), downloaded.to_path_buf());
                             tokio::task::spawn_blocking(move || install(&file))
                                 .await
                                 .map_err(|e| e.to_string())
@@ -416,9 +457,9 @@ pub async fn run(
                         }
                         None => install(&downloaded).await.map(Some),
                     };
+                    drop(downloaded);
                     match installed {
                         Ok(app) => {
-                            let _ = tokio::fs::remove_file(&downloaded).await;
                             state.phase = UpdatePhase::Relaunching;
                             publish(&core, &state);
                             if let Some(app) = app {
@@ -434,22 +475,20 @@ pub async fn run(
                     }
                 }
             },
-            Some((received, total)) = progress.recv() => {
-                if state.phase == UpdatePhase::Download {
-                    state.received = received;
-                    state.total = total;
-                    publish(&core, &state);
-                }
-            }
-            Some(result) = done.recv() => {
-                running = None;
-                match result {
-                    Ok(()) => state.phase = UpdatePhase::Ready,
-                    Err(e) => {
+            event = running.next() => {
+                match event {
+                    DownloadEvent::Progress(received, total) => {
+                        state.received = received;
+                        state.total = total;
+                    }
+                    DownloadEvent::Finished(Ok(path)) => {
+                        file = Some(path);
+                        state.phase = UpdatePhase::Ready;
+                    }
+                    DownloadEvent::Finished(Err(e)) => {
                         eprintln!("[update] download failed: {e}");
                         state.phase = UpdatePhase::Error;
                         state.error = Some(e);
-                        file = None;
                     }
                 }
                 publish(&core, &state);
@@ -466,8 +505,36 @@ mod tests {
 
     #[cfg(feature = "net")]
     #[tokio::test]
+    async fn abort_discards_queued_completion_and_progress_before_retry() {
+        let mut attempt = Download::default();
+        let old = attempt.begin();
+        let stale = tempfile::NamedTempFile::new().unwrap().into_temp_path();
+        let path = stale.to_path_buf();
+        old.send(DownloadEvent::Progress(1., 2.)).unwrap();
+        old.send(DownloadEvent::Finished(Ok(stale))).unwrap();
+        attempt.abort();
+        assert!(!path.exists(), "aborted file was left behind");
+        let current = attempt.begin();
+        assert!(old.send(DownloadEvent::Progress(2., 2.)).is_err());
+        current.send(DownloadEvent::Progress(4., 5.)).unwrap();
+        current
+            .send(DownloadEvent::Finished(Err("retry failed".into())))
+            .unwrap();
+        assert!(matches!(
+            attempt.next().await,
+            DownloadEvent::Progress(4., 5.)
+        ));
+        assert!(
+            matches!(attempt.next().await, DownloadEvent::Finished(Err(e)) if e == "retry failed")
+        );
+        assert!(current.is_closed());
+    }
+
+    #[cfg(feature = "net")]
+    #[tokio::test]
     async fn download_checks_release_digest_and_size() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
         for (size, digest, accepted) in [
             (Some(4), None, false),
             (Some(2), None, false),
@@ -496,24 +563,23 @@ mod tests {
                     .await
                     .unwrap();
             });
-            let path = std::env::temp_dir().join(format!(
-                "livi-download-test-{}-{}",
-                std::process::id(),
-                address.port()
-            ));
             let (tx, _) = mpsc::unbounded_channel();
             let result = download(
                 reqwest::Client::new(),
                 format!("http://{address}/asset"),
-                path.clone(),
-                tx,
+                dir.path().to_path_buf(),
+                &tx,
                 size,
                 digest,
             )
             .await;
             server.await.unwrap();
-            let _ = tokio::fs::remove_file(path).await;
             assert_eq!(result.is_ok(), accepted, "{result:?}");
+            if let Ok(path) = result {
+                assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+                assert!(path.to_string_lossy().ends_with(PACKAGE));
+            }
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         }
     }
 

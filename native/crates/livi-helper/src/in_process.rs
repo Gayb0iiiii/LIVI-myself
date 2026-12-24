@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use iap2_mfi::{AuthCoprocessor, NoCoprocessor};
+use iap2_mfi::AuthCoprocessor;
 use livi_core_proto::helper::{HelperSockets, HelperStart};
 #[cfg(not(target_os = "android"))]
 use livi_helper_stack::bonjour::Bonjour;
@@ -16,7 +16,6 @@ use livi_helper_stack::bonjour::Bonjour;
 use livi_helper_stack::bringup::CpConfig;
 use livi_helper_stack::ident::Transport;
 use livi_helper_stack::livi_sock::{self, Broadcaster, LiviSockConfig};
-use livi_helper_stack::mfi_async::SharedCoprocessor;
 use livi_helper_stack::state::HelperState;
 use tokio::sync::{oneshot, watch};
 
@@ -107,8 +106,7 @@ impl Drop for InProcessHelper {
     }
 }
 
-fn chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Send>> {
-    let _ = std::fs::remove_file(&host.sockets.mfi_chip);
+fn local_chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Send>> {
     if let Some(files) = crate::mfi::open_in(&host.mfi) {
         return Some(Box::new(files));
     }
@@ -150,9 +148,12 @@ fn chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Se
 fn serve(start: HelperStart, host: Host) -> Held {
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(iap2_usbmux::drop_name_bound_profiles);
-    let chip = chip(&start, &host);
-    let own_chip = chip.is_some();
+    let _ = std::fs::remove_file(&host.sockets.mfi_chip);
     let link = watch_link(&host);
+    let provider = crate::mfi::provider(&start.settings.mfi_endpoint, link.clone(), || {
+        local_chip(&start, &host)
+    });
+    let auth = provider.auth;
     let bt_adapter = start.settings.bt_adapter.as_str();
     let over_dongle =
         bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
@@ -161,7 +162,6 @@ fn serve(start: HelperStart, host: Host) -> Held {
     let dongle_ap = start.settings.wifi_iface == livi_link_host::link::CHOICE;
     let dongle = crate::bt_dongle::Dongle::default();
     let pairing = livi_helper_stack::pairing::Pairing::default();
-    let auth = SharedCoprocessor::new(chip.unwrap_or_else(|| Box::new(NoCoprocessor)));
     let (identity, cp) = crate::carplay(&start, Transport::Wired);
     #[cfg(all(target_os = "linux", feature = "bluez"))]
     let cp = if kernel_bt {
@@ -275,7 +275,15 @@ fn serve(start: HelperStart, host: Host) -> Held {
         let dongle = dongle.clone();
         move || dongle.end()
     };
-    crate::link::follow_link(link.clone(), auth.clone(), own_chip, bcast.clone(), gone);
+    // An explicit endpoint must never be replaced by a different identity when
+    // a LIVI Link arrives, even if the configured endpoint failed its check.
+    crate::link::follow_link(
+        link.clone(),
+        auth.clone(),
+        provider.pinned,
+        bcast.clone(),
+        gone,
+    );
     tokio::spawn(crate::link::identify_on_link(link.clone(), auth.clone()));
     if dongle_ap {
         tokio::spawn(crate::link::relay_stations(bcast.clone()));
@@ -433,11 +441,7 @@ fn serve(start: HelperStart, host: Host) -> Held {
         },
         bcast,
         state,
-        link: if own_chip {
-            LinkPresence::always()
-        } else {
-            link
-        },
+        link: provider.wired,
         lockdown: host.lockdown,
         #[cfg(target_os = "android")]
         tunnel: host.tunnel.clone(),
