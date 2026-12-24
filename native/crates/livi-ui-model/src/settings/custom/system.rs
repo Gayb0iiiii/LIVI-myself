@@ -263,8 +263,7 @@ fn same_build(installed: &str, release: &str) -> bool {
     if a.is_empty() || b.is_empty() || a == "dev" {
         return false;
     }
-    let n = a.len().min(b.len());
-    a[..n] == b[..n]
+    a.starts_with(&b) || b.starts_with(&a)
 }
 
 fn build_tag(run: &str, sha: &str) -> String {
@@ -297,7 +296,11 @@ fn plan(state: &Value, t: &Strings, f: &Facts) -> Plan {
     let has_url = latest.url.is_some();
     let order = if nightly {
         has_url.then(|| {
-            if same_build(&f.sha, &latest.commit) {
+            if let (Some(installed), Some(offered)) = (semver(&f.version), semver(&latest.version))
+                && offered < installed
+            {
+                std::cmp::Ordering::Greater
+            } else if same_build(&f.sha, &latest.commit) {
                 std::cmp::Ordering::Equal
             } else {
                 std::cmp::Ordering::Less
@@ -340,7 +343,8 @@ pub fn update(state: &Value, t: &Strings, f: &Facts) -> Vec<Row> {
         latest.version.clone()
     };
     let downgrade = p.order == Some(std::cmp::Ordering::Greater);
-    let can_update = p.order.is_some_and(|o| o.is_ne()) && !p.in_flight;
+    let can_update =
+        p.order.is_some_and(|o| o.is_ne()) && !p.in_flight && !(p.nightly && downgrade);
     let mut out = vec![
         info(
             t.t("softwareUpdate.installedVersion", "Installed"),
@@ -384,7 +388,7 @@ pub fn update(state: &Value, t: &Strings, f: &Facts) -> Vec<Row> {
                 t.t("softwareUpdate.update", "Update")
             },
             enabled: can_update,
-            action: Some(Action::DownloadUpdate),
+            action: can_update.then_some(Action::DownloadUpdate),
             ..Row::default()
         },
     ];
@@ -461,6 +465,29 @@ mod tests {
         assert_eq!(rows[0].value, "9.5.0 (#41 · 0f404b2)");
         assert_eq!(rows[4].button, "Update");
         assert!(rows[4].enabled);
+    }
+
+    #[test]
+    fn an_older_nightly_cannot_replace_a_newer_installation_as_an_update() {
+        let installed = Facts {
+            version: "10.6.0".into(),
+            ..facts()
+        };
+        for (version, label, enabled) in [
+            ("10.5.0", "Downgrade", false),
+            ("10.6.0", "Update", true),
+            ("10.7.0", "Update", true),
+        ] {
+            let s = state(
+                json!({ "latest": { "version": version, "commit": "0df2ebe", "run": "1", "url": "u" },
+                    "checked": true, "checking": false, "phase": "idle", "received": 0, "total": 0 }),
+                true,
+            );
+            let rows = update(&s, &Strings::new("en"), &installed);
+            assert_eq!(rows[4].button, label);
+            assert_eq!(rows[4].enabled, enabled);
+            assert_eq!(rows[4].action.is_some(), enabled);
+        }
     }
 
     #[test]

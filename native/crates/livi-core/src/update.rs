@@ -103,7 +103,6 @@ fn release(feed: &Value) -> Release {
         .filter(|t| !t.is_empty())
         .or_else(|| feed.get("name").and_then(Value::as_str))
         .unwrap_or("");
-    let version = tag.strip_prefix(['v', 'V']).unwrap_or(tag).to_string();
     let assets = feed
         .get("assets")
         .and_then(Value::as_array)
@@ -114,13 +113,25 @@ fn release(feed: &Value) -> Release {
         url.as_deref()
             .is_some_and(|url| a.get("browser_download_url").and_then(Value::as_str) == Some(url))
     });
+    // The rolling tag stays "nightly" even when the package predates this build.
+    // Read just the selected platform's package, never the first asset on the feed.
+    let version = if tag == "nightly" {
+        asset
+            .and_then(|a| a.get("name")?.as_str())
+            .and_then(|name| name.strip_prefix("LIVI-")?.split_once('-'))
+            .map(|(v, _)| v)
+            .filter(|v| v.split('.').count() == 3 && v.split('.').all(|n| n.parse::<u64>().is_ok()))
+            .unwrap_or(tag)
+    } else {
+        tag.strip_prefix(['v', 'V']).unwrap_or(tag)
+    };
     Release {
         size: asset.and_then(|a| a.get("size")).and_then(Value::as_u64),
         digest: asset
             .and_then(|a| a.get("digest"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        version,
+        version: version.to_owned(),
         commit: text("target_commitish"),
         run: run_number(&text("name")),
         url,
@@ -581,6 +592,34 @@ mod tests {
             }
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn a_rolling_nightly_reports_the_matching_packages_version() {
+        let asset = |name: &str| {
+            json!({
+                "name": name,
+                "browser_download_url": format!("https://example.org/nightly/{name}"),
+            })
+        };
+        let feed = json!({
+            "tag_name": "nightly",
+            "name": "Personal nightly #1 · 0df2ebe",
+            "target_commitish": "0df2ebeff5a20d6da09ab0d19d879f05638daa79",
+            "assets": [
+                asset("LIVI-11.0.0-linux-riscv64.AppImage"),
+                asset("LIVI-10.5.0-linux-arm64.AppImage"),
+                asset("LIVI-10.5.0-linux-x64.AppImage"),
+                asset("LIVI-10.5.0-macos-arm64.dmg"),
+                asset("LIVI-10.5.0-macos-x64.dmg"),
+                asset("LIVI-10.5.0-android-arm64.apk")
+            ],
+        });
+        let r = release(&feed);
+        assert_eq!(r.version, "10.5.0");
+        assert_eq!(r.run, "1");
+        assert!(r.commit.starts_with("0df2ebe"));
+        assert_eq!(release(&json!({"tag_name": "nightly"})).version, "nightly");
     }
 
     #[test]
