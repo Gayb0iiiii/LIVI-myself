@@ -39,8 +39,11 @@ fn picture(ui: &AppWindow, x: f64, y: f64) -> Option<(f64, f64)> {
     let pw = ww.min(wh * sw / sh);
     let ph = wh.min(ww * sh / sw);
     let (lx, ly) = (x - left - (ww - pw) / 2.0, y - top - (wh - ph) / 2.0);
-    (pw > 0.0 && ph > 0.0 && (0.0..=pw).contains(&lx) && (0.0..=ph).contains(&ly))
-        .then(|| (lx / pw, ly / ph))
+    if pw > 0.0 && ph > 0.0 && (0.0..=pw).contains(&lx) && (0.0..=ph).contains(&ly) {
+        Some((lx / pw, ly / ph))
+    } else {
+        None
+    }
 }
 
 fn send(client: &Client, points: Vec<Point>) {
